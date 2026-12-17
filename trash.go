@@ -23,43 +23,6 @@ type mountInfo struct {
 	fsType     string
 }
 
-// readMounts 解析 /proc/self/mountinfo。
-func readMounts() ([]mountInfo, error) {
-	data, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil {
-		return nil, err
-	}
-	var mounts []mountInfo
-	for _, line := range strings.Split(string(data), "\n") {
-		if line == "" {
-			continue
-		}
-		parts := strings.SplitN(line, " - ", 2)
-		left := strings.Fields(parts[0])
-		if len(left) < 5 {
-			continue
-		}
-		mi := mountInfo{
-			mountPoint: unescapeMount(left[4]),
-			device:     left[2],
-		}
-		if len(parts) == 2 {
-			right := strings.Fields(parts[1])
-			if len(right) > 0 {
-				mi.fsType = right[0]
-			}
-		}
-		mounts = append(mounts, mi)
-	}
-	return mounts, nil
-}
-
-// unescapeMount 还原 mountinfo 里的转义 (\040 空格, \011 tab, \012 换行, \134 反斜杠)。
-func unescapeMount(s string) string {
-	r := strings.NewReplacer("\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\")
-	return r.Replace(s)
-}
-
 // findMount 返回包含 path 的最长挂载点。
 func findMount(mounts []mountInfo, path string) *mountInfo {
 	path = filepath.Clean(path)
@@ -162,20 +125,32 @@ func put(path string, allowCross bool, mode, trashDir string) error {
 	return recordMove(path, dest)
 }
 
-// copyDelete 跨分区兜底：拷贝到目标再删源。
+// copyDelete 跨分区兜底：拷贝到目标再删源，并尽量保留元数据(权限/时间戳/符号链接)。
 func copyDelete(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	// 符号链接：重建链接，不拷贝内容
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		if err := os.Symlink(target, dst); err != nil {
+			return err
+		}
+		// 保留 lchown 由父目录处理（符号链接属主一般不要求）
+		return os.Remove(src)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("跨分区目录暂不支持: %s (需递归拷贝)", src)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return fmt.Errorf("跨分区目录暂不支持: %s", src)
-	}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
 	if err != nil {
 		return err
@@ -187,10 +162,10 @@ func copyDelete(src, dst string) error {
 	if err := out.Close(); err != nil {
 		return err
 	}
-	if err := os.Remove(src); err != nil {
-		return err
-	}
-	return nil
+	// 保留权限与时间戳（rename 本来就保留；拷贝需显式）
+	os.Chmod(dst, info.Mode().Perm())
+	os.Chtimes(dst, info.ModTime(), info.ModTime())
+	return os.Remove(src)
 }
 
 func ioCopy(dst *os.File, src *os.File) (int64, error) {

@@ -126,4 +126,28 @@ exec rmguard put "$@"
 
 ---
 
+## 10. 权限与元数据（实证结论）
+
+- **同分区 `rename` 不改权限/属主/时间戳/ACL**——纯目录项操作。实证：目录 750/700、文件 640 在 put→restore 后**逐字节权限保留**。
+- **跨分区拷贝+删会丢元数据**：`copyDelete` 已显式保留权限(`chmod`)、时间戳(`Chtimes`)、符号链接(`Symlink`)。属主(chown)需 root，非 root 时跳过。
+- **跨分区目录**：暂不支持（需递归拷贝，列为后续）。
+
+## 11. 跨平台对策（GOOS build tags）
+
+| 平台 | 分区监测 | rm 劫持 | 状态 |
+|---|---|---|---|
+| Linux | `/proc/self/mountinfo`（设备号 major:minor） | `/usr/bin/rm` 或 `/bin/rm` + shell 包装 | ✅ 实现+测试 |
+| macOS/BSD | `statfs`/`getfsstat`（枚举挂载点，待实现） | `/bin/rm`（BSD rm）+ shell 包装 | 🔲 编译通过，put 待实现 |
+| Windows | 卷 API `GetVolumeInformation`（盘符，待实现） | 无 POSIX rm——机制不同（PowerShell/回收站 API） | 🔲 编译通过，功能不适用 |
+
+**结构**：
+- `mount_linux.go`（`//go:build linux`）：mountinfo 实现。
+- `mount_other.go`（`//go:build !linux`）：暂返"平台未支持"，编译可通过。
+- `install.go` 劫持逻辑是 POSIX 语义；Windows 无 `rm`，需单独机制。
+- 编译：`CGO_ENABLED=0 GOOS=linux|darwin|windows go build`（三者均验证通过）。
+
+**结论**：跨平台已具备**结构**（build tags + 平台接口），**功能先保证 Linux**（本机实测），macOS/BSD 用 statfs 补齐分区监测，Windows 属不同模型（另立机制）。
+
+---
+
 *研究阶段文档。下一步：容器内原型验证，本机零改动。*
