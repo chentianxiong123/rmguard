@@ -2,18 +2,14 @@
 
 package main
 
-// mount_other.go — 非 Linux 平台分区监测。
-// macOS/BSD: 用 statfs/getfsstat 枚举挂载点（TODO 实现）。
-// Windows: 卷 API（TODO 实现）。
-// 现阶段：编译可通过，put 返回"平台未支持"，待各平台实现。
+// mount_other.go — 非 Linux 平台的分区监测（macOS/Windows/BSD）。
+//
+// 现状：分区监测尚未实现（macOS/BSD 用 statfs/getfsstat，Windows 用卷 API —— TODO）。
+// 为了"容易支持其他系统"：此处降级为**单卷假设**（fallbackMounts），
+// 保证单卷机器可用；跨卷时 os.Rename 返回 EXDEV，由 put 清晰报错，绝不静默丢数据。
+// 要实现真分区监测，只需在此文件实现 readMounts 返回真实挂载表即可。
 
-import (
-	"errors"
-)
-
-var errPlatformUnsupported = errors.New("rmguard: 此平台尚未支持分区监测（Linux 已支持；macOS/BSD 用 statfs，Windows 用卷 API，待实现）")
-
-// readMounts 非 Linux 暂未实现。
+// readMounts 非 Linux：单卷降级。
 func readMounts() ([]mountInfo, error) {
-	return nil, errPlatformUnsupported
+	return fallbackMounts(), nil
 }

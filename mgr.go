@@ -44,7 +44,7 @@ func allTrashDirs() ([]string, error) {
 		if m.mountPoint == "/" {
 			continue
 		}
-		add(filepath.Join(m.mountPoint, fmt.Sprintf(".rmguard-trash-%d", os.Getuid())))
+		add(filepath.Join(m.mountPoint, fmt.Sprintf(".rmguard-trash-%d", currentUID())))
 	}
 	return dirs, nil
 }

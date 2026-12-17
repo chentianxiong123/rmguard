@@ -20,6 +20,13 @@
 
 单二进制、纯 Go、静态链接（无 libc / 无动态依赖）。Linux 上直接替换 `rm`。
 
+> **跨平台现状**：
+> - **Linux**：完整支持（`/proc/self/mountinfo` 分区监测，真同分区 rename）。
+> - **macOS/Windows**：代码结构已预留（`mount.go` 共享逻辑 + `rmpath_*.go` 平台路径），
+>   当前分区监测降级为**单卷假设**——单卷可用，跨卷时 `rename` 返回 `EXDEV` 清晰报错（不静默丢数据）。
+>   要实现真分区监测：只需实现 `readMounts`（macOS/BSD 用 `statfs`，Windows 用卷 API）。
+> - **Windows 无 rm 可劫持**：`install` 会提示"此平台无 rm"；用 `rmguard put` 手动进桶。
+
 ### 1.1 快速安装（已构建）
 
 ```sh

@@ -1307,6 +1307,43 @@ func TestCmdUninstallRenameFail(t *testing.T) {
 	}
 }
 
+func TestFallbackMounts(t *testing.T) {
+	m := fallbackMounts()
+	if len(m) != 1 || m[0].mountPoint != "/" {
+		t.Fatalf("fallback 应为单根挂载, got %v", m)
+	}
+	// 单卷假设下任何路径都同设备
+	if !sameDevice(m, "/a", "/b") {
+		t.Fatal("单卷假设应同设备")
+	}
+	if mnt := findMount(m, "/usr/lib"); mnt == nil || mnt.mountPoint != "/" {
+		t.Fatal("fallback 应匹配所有路径到根")
+	}
+}
+
+func TestCurrentUID(t *testing.T) {
+	old := getuidFn
+	getuidFn = func() int { return -1 } // Windows 行为
+	if got := currentUID(); got != 0 {
+		t.Fatalf("uid=-1 应回退0, got %d", got)
+	}
+	getuidFn = func() int { return 42 }
+	if got := currentUID(); got != 42 {
+		t.Fatalf("uid=42 应返回42, got %d", got)
+	}
+	getuidFn = old
+}
+
+func TestFatalNoRmNotFound(t *testing.T) {
+	setupEnv(t)
+	oldPaths := rmPaths
+	rmPaths = []string{"/definitely/nonexistent/rm"} // 平台有 rm 概念但没装
+	defer func() { rmPaths = oldPaths }()
+	if got := captureFatal(t, func() { fatalNoRm() }); got == nil {
+		t.Fatal("无 rm 应 fatal")
+	}
+}
+
 // 注: 剩余 2 行(install.go copyFile in.Stat 失败 / copyDelete out.Close 失败)为
 // 防御性不可达分支——os.Open 成功后 Stat 必成功, 常规文件 Close 必成功,
 // 需引入 *os.File 抽象才能模拟, 得不偿失, 故不强行覆盖。

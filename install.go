@@ -15,11 +15,10 @@ import (
 	"syscall"
 )
 
-// 可覆盖的安装路径（测试指向临时目录，隔离真实系统）。
-var (
-	rmPaths       = []string{"/usr/bin/rm", "/bin/rm"}
-	installBinDir = "/usr/local/bin"
-)
+// rmPaths / installBinDir 由平台文件声明（build tag 分流）：
+//   - rmpath_unix.go   (非 Windows): /usr/bin/rm,/bin/rm + /usr/local/bin
+//   - rmpath_windows.go(Windows)   : 无 rm 可劫持（空）
+// 测试可覆盖（withFakeRm 指向临时假 rm）。
 
 const wrapperMarker = "# rmguard-wrapper"
 
@@ -37,6 +36,14 @@ func rmLocation() string {
 		}
 	}
 	return ""
+}
+
+// fatalNoRm 按平台给出清晰的"无 rm 可劫持"错误。
+func fatalNoRm() {
+	if len(rmPaths) == 0 {
+		fatal("此平台没有可劫持的 rm（Windows 无 rm；请用 rmguard put 手动进桶）")
+	}
+	fatal("找不到 rm 位置（请确认已安装 coreutils/binutils，且 /bin/rm 或 /usr/bin/rm 存在）")
 }
 
 // findRmPath 定位真实 rm 入口。已安装时用备份 rm.real；未安装用原样 rm。
@@ -101,7 +108,7 @@ func rmGuardBinPath() string {
 func cmdInstall() {
 	rmPath := rmLocation()
 	if rmPath == "" {
-		fatal("找不到 rm 位置")
+		fatalNoRm()
 	}
 	realPath := rmPath + ".real"
 	// 防重复安装
@@ -151,7 +158,7 @@ var renameFn = os.Rename
 func cmdUninstall() {
 	rmPath := rmLocation()
 	if rmPath == "" {
-		fatal("找不到 rm 位置")
+		fatalNoRm()
 	}
 	realPath := rmPath + ".real"
 	// 校验当前 rm 是我们的包装
