@@ -7,16 +7,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
 // Config 是 rmguard 的持久配置。
 type Config struct {
-	Mode      string // per-partition(默认) | unified
-	TrashDir  string // unified 模式下的唯一回收站；空则用 ~/.rmguard-trash
-	Cross     bool   // 是否允许跨分区（默认拒绝）
-	Policy    string // move(默认) | passthrough(真删透传) | centralized(中心化跨区)
-	Protected string // 受保护路径(逗号分隔), 禁止删除; 空=默认列表
+	Mode          string // per-partition(默认) | unified
+	TrashDir      string // unified 模式下的唯一回收站；空则用 ~/.rmguard-trash
+	Cross         bool   // 是否允许跨分区（默认拒绝）
+	Policy        string // move(默认) | passthrough(真删透传) | centralized(中心化跨区)
+	Protected     string // 受保护路径(逗号分隔), 禁止删除; 空=默认列表
+	AutoPurgeAge  int    // 自动清理: 条目超过 N 天自动真删; 0=关闭(默认, 手动)
+	AutoPurgeSize int64  // 自动清理: 回收站总大小超过该字节数, 从最旧开始清; 0=关闭
 }
 
 func defaultConfig() Config {
@@ -70,6 +73,10 @@ func loadConfig() (Config, error) {
 			cfg.Policy = val
 		case "protected":
 			cfg.Protected = val
+		case "auto-purge-age":
+			cfg.AutoPurgeAge, _ = strconv.Atoi(val)
+		case "auto-purge-size":
+			cfg.AutoPurgeSize = parseSize(val)
 		}
 	}
 	if cfg.Mode != "per-partition" && cfg.Mode != "unified" {
@@ -91,15 +98,38 @@ func saveConfig(cfg Config) error {
 		return err
 	}
 	os.MkdirAll(filepath.Dir(p), 0o755)
-	content := fmt.Sprintf("mode=%s\ntrash-dir=%s\ncross=%v\npolicy=%s\nprotected=%s\n",
-		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.Protected)
+	content := fmt.Sprintf("mode=%s\ntrash-dir=%s\ncross=%v\npolicy=%s\nprotected=%s\nauto-purge-age=%d\nauto-purge-size=%d\n",
+		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.Protected, cfg.AutoPurgeAge, cfg.AutoPurgeSize)
 	return os.WriteFile(p, []byte(content), 0o644)
+}
+
+// parseSize 解析 "10G"/"100M"/"512K"/"1024" 为字节数；空/非法返回 0。
+func parseSize(s string) int64 {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	mult := int64(1)
+	last := s[len(s)-1]
+	switch {
+	case last == 'G' || last == 'g':
+		mult, s = 1<<30, s[:len(s)-1]
+	case last == 'M' || last == 'm':
+		mult, s = 1<<20, s[:len(s)-1]
+	case last == 'K' || last == 'k':
+		mult, s = 1<<10, s[:len(s)-1]
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n * mult
 }
 
 // cmdConfig 显示/设置配置。
 func cmdConfig(args []string) {
 	cfg, _ := loadConfig()
-	// rmguard config [mode=unified] [trash-dir=xxx] [cross=true] [policy=move] [protected=/a,/b]
+	// rmguard config [mode=unified] [trash-dir=xxx] [cross=true] [policy=move] [protected=/a,/b] [auto-purge-age=30] [auto-purge-size=10G]
 	if len(args) == 0 {
 		p, _ := configPath()
 		fmt.Printf("配置文件: %s\n", p)
@@ -108,6 +138,8 @@ func cmdConfig(args []string) {
 		fmt.Printf("cross=%v\n", cfg.Cross)
 		fmt.Printf("policy=%s\n", cfg.Policy)
 		fmt.Printf("protected=%s\n", cfg.Protected)
+		fmt.Printf("auto-purge-age=%d\n", cfg.AutoPurgeAge)
+		fmt.Printf("auto-purge-size=%d\n", cfg.AutoPurgeSize)
 		return
 	}
 	for _, a := range args {
@@ -134,11 +166,15 @@ func cmdConfig(args []string) {
 			cfg.Policy = kv[1]
 		case "protected":
 			cfg.Protected = kv[1]
+		case "auto-purge-age":
+			cfg.AutoPurgeAge, _ = strconv.Atoi(kv[1])
+		case "auto-purge-size":
+			cfg.AutoPurgeSize = parseSize(kv[1])
 		}
 	}
 	if err := saveConfig(cfg); err != nil {
 		fatal(err)
 	}
-	fmt.Printf("✓ 已保存配置: mode=%s trash-dir=%s cross=%v policy=%s protected=%s\n",
-		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.Protected)
+	fmt.Printf("✓ 已保存配置: mode=%s trash-dir=%s cross=%v policy=%s auto-purge-age=%d auto-purge-size=%d\n",
+		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.AutoPurgeAge, cfg.AutoPurgeSize)
 }

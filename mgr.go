@@ -51,6 +51,7 @@ func allTrashDirs() ([]string, error) {
 
 // cmdList 按删除时间排序列出全部条目。
 func cmdList() {
+	maybeAutoPurge() // 访问时按配置自动清理
 	entries, err := loadAllEntries()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "读取数据库失败:", err)
@@ -140,6 +141,7 @@ func cmdPurge(ageDays int) {
 
 // cmdStatus 显示记录数与占用。
 func cmdStatus() {
+	maybeAutoPurge() // 访问时按配置自动清理
 	var dbSize int64
 	if entries, err := loadAllEntries(); err == nil {
 		for _, e := range entries {

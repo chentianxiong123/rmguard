@@ -72,8 +72,9 @@ func recordMove(orig, trash string) error {
 	if st, err := os.Lstat(trash); err == nil {
 		size = st.Size()
 	}
-	_, err = d.Exec("INSERT INTO trash(orig, trash_path, deleted_at, size) VALUES(?,?,?,?)",
-		orig, trash, time.Now().Format(time.RFC3339), size)
+	cfg, _ := loadConfig()
+	_, err = d.Exec("INSERT INTO trash(orig, trash_path, deleted_at, size, policy) VALUES(?,?,?,?,?)",
+		orig, trash, time.Now().Format(time.RFC3339), size, cfg.Policy)
 	return err
 }
 

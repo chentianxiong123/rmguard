@@ -44,6 +44,8 @@ func main() {
 	case "status":
 		cmdStatusInstall()
 		cmdStatus()
+	case "stats":
+		cmdStats()
 	case "switch":
 		if len(args) == 0 {
 			fatal("用法: rmguard switch per-partition|unified")
@@ -70,6 +72,7 @@ var knownRmFlags = map[string]bool{
 
 // cmdPut 把文件移进回收站。策略/位置来自配置文件，参数只作一次性覆盖。
 func cmdPut(args []string) {
+	maybeAutoPurge() // 访问时按配置自动清理（默认关闭=手动）
 	cfg, _ := loadConfig()
 	endOpts := false
 	var paths []string
