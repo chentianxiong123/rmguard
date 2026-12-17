@@ -7,6 +7,8 @@
 > 📖 **AI 助手/部署者请读 [SKILL.md](SKILL.md)**：安装/配置/策略/安全边界/集成要点，一页讲清。
 >
 > 🌐 **平台**：Linux 完整支持（分区监测）；macOS/Windows 单卷可用、跨卷清晰报错（分区监测待实现，代码结构已预留）。
+>
+> 🛡️ **确定性确认**：破坏性操作（install/uninstall/purge/switch/危险配置）需先 `rmguard agree` 同意条款 + 显式确认（交互 `y` 默认 No，或 `--yes`）；未同意直接拒绝。
 
 ---
 

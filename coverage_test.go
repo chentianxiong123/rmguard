@@ -283,6 +283,7 @@ func TestRunDispatchFull(t *testing.T) {
 	home := setupEnv(t)
 	f := filepath.Join(home, "r1")
 	os.WriteFile(f, []byte("12345"), 0o644)
+	cmdAgree() // 同意条款(破坏性操作门槛)
 	if code := run([]string{"put", f}); code != 0 {
 		t.Fatal("put:", code)
 	}
@@ -292,7 +293,7 @@ func TestRunDispatchFull(t *testing.T) {
 	if code := run([]string{"restore", "r1"}); code != 0 {
 		t.Fatal("restore:", code)
 	}
-	if code := run([]string{"purge", "--age", "1"}); code != 0 {
+	if code := run([]string{"purge", "--age", "1", "--yes"}); code != 0 {
 		t.Fatal("purge:", code)
 	}
 	if code := run([]string{"stats"}); code != 0 {
@@ -301,7 +302,7 @@ func TestRunDispatchFull(t *testing.T) {
 	if code := run([]string{"status"}); code != 0 {
 		t.Fatal("status:", code)
 	}
-	if code := run([]string{"switch", "unified"}); code != 0 {
+	if code := run([]string{"switch", "unified", "--yes"}); code != 0 {
 		t.Fatal("switch:", code)
 	}
 	if code := run([]string{"config"}); code != 0 {
@@ -830,7 +831,8 @@ func TestRunEmptyArgs(t *testing.T) {
 
 func TestRunPurgeAgeNoValue(t *testing.T) {
 	setupEnv(t)
-	if code := run([]string{"purge", "--age"}); code != 0 {
+	cmdAgree()
+	if code := run([]string{"purge", "--age", "--yes"}); code != 0 {
 		t.Fatalf("--age 无值应返回0, got %d", code)
 	}
 }
@@ -968,10 +970,11 @@ func TestRunInstallUninstall(t *testing.T) {
 	fakeRm, restore := withFakeRm(t)
 	defer restore()
 	defer os.Remove(fakeRm + ".real")
-	if code := run([]string{"install"}); code != 0 {
+	cmdAgree()
+	if code := run([]string{"install", "--yes"}); code != 0 {
 		t.Fatal("run install:", code)
 	}
-	if code := run([]string{"uninstall"}); code != 0 {
+	if code := run([]string{"uninstall", "--yes"}); code != 0 {
 		t.Fatal("run uninstall:", code)
 	}
 }

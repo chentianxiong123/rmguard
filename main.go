@@ -31,8 +31,19 @@ func run(args []string) int {
 	case "rm":
 		cmdRm(rest) // 包装入口(策略引擎)
 	case "install":
+		_, yes := stripYes(rest)
+		if !requireAgreed("install") {
+			return 1
+		}
+		if !confirm("安装将劫持系统 rm（改名备份为 rm.real，可还原）。继续?", yes) {
+			return 1
+		}
 		cmdInstall()
 	case "uninstall":
+		_, yes := stripYes(rest)
+		if !confirm("卸载并还原原 rm（逐字节）。继续?", yes) {
+			return 1
+		}
 		cmdUninstall()
 	case "list":
 		cmdList()
@@ -42,6 +53,13 @@ func run(args []string) int {
 		}
 		return cmdRestore(rest[0])
 	case "purge":
+		rest, yes := stripYes(rest)
+		if !requireAgreed("purge") {
+			return 1
+		}
+		if !confirm("真删回收站条目（不可逆）。继续?", yes) {
+			return 1
+		}
 		age := 0
 		for i, a := range rest {
 			if a == "--age" && i+1 < len(rest) {
@@ -55,12 +73,23 @@ func run(args []string) int {
 	case "stats":
 		cmdStats()
 	case "switch":
+		rest, yes := stripYes(rest)
 		if len(rest) == 0 {
 			fatal("用法: rmguard switch per-partition|unified")
 		}
+		if !confirm("切换模式并迁移现有回收站条目。继续?", yes) {
+			return 1
+		}
 		cmdSwitch(rest[0])
 	case "config":
+		if configNeedsAgree(rest) && !requireAgreed("config 破坏性项") {
+			return 1
+		}
 		cmdConfig(rest)
+	case "agree":
+		cmdAgree()
+	case "terms":
+		cmdTerms()
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -187,6 +216,11 @@ func usage() {
   rmguard stats                     统计(总数/大小/按删除日期)
   rmguard switch per-partition|unified  切换模式并迁移回收位置
   rmguard config [key=value...]     查看/设置配置(策略由配置文件决定, 非参数)
+  rmguard terms                     查看使用条款(破坏性操作需先同意)
+  rmguard agree                     同意条款(install/purge/switch/危险配置前必须)
+
+破坏性操作需显式确认: 交互输入 y(默认 No) 或 --yes(脚本确定性通过)。
+  覆盖: install / uninstall / purge / switch / config(policy=passthrough, cross=true, auto-purge-*非0)
 
 配置(默认 ~/.config/rmguard/config):
   mode=per-partition   per-partition=分区桶 | unified=统一桶

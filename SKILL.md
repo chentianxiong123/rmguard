@@ -30,12 +30,16 @@
 ### 1.1 快速安装（已构建）
 
 ```sh
+# 0) 首次使用: 阅读并同意使用条款（破坏性操作门槛）
+rmguard terms          # 查看条款
+rmguard agree          # 同意（写标记, 一次即可）
+
 # 1) 拷到目标机并放到 PATH
 cp rmguard /usr/local/bin/rmguard
 chmod 755 /usr/local/bin/rmguard
 
 # 2) 劫持 rm（改名备份原 rm → /bin/rm.real，装薄壳包装）
-rmguard install
+rmguard install --yes   # 交互时输入 y 确认, 或 --yes 确定性通过
 
 # 3) 验证
 rmguard status        # 应显示已安装 + 包装未被覆盖
@@ -123,11 +127,15 @@ rm /mnt/shared/x       # 跨分区默认拒绝 → 报错；确需跨分区: rmg
 ```sh
 rmguard list                     # 按删除时间排序列出全部条目
 rmguard restore foo              # 还原到原位（目标已存在则拒绝，防覆盖）
-rmguard purge                    # 真删全部（默认）
-rmguard purge --age 7            # 只真删 7 天前的
+rmguard purge --yes              # 真删全部（默认; 需 agree + 确认/--yes）
+rmguard purge --age 7 --yes      # 只真删 7 天前的
 rmguard status                   # 状态 + 占用 + 包装被覆盖检测
 rmguard stats                    # 统计（总数/大小/按删除日期）
 ```
+
+> **确定性确认**：破坏性操作（`install`/`uninstall`/`purge`/`switch`/危险配置）需要
+> ①先 `rmguard agree` 同意条款；②交互输入 `y`（默认 **No**）确认，或脚本用 `--yes` 确定性通过。
+> 未同意条款时破坏性操作直接拒绝（返回 1），不会静默执行。
 
 ### 3.3 切换回收模式（自动迁移位置）
 
@@ -144,8 +152,9 @@ rmguard switch per-partition     # 切回分区桶
 2. **跨分区默认拒绝**：只有 `cross=true`（或 `--cross`）才退化为拷贝+删。
 3. **原 rm 永不删除**：卸载逐字节还原；`sha256sum /bin/rm` 可校验前后一致。
 4. **restore 不覆盖**：目标已存在 → 拒绝（防还原时覆盖真数据）。
-5. **退出码**：put/restore/purge 失败返回 1（`rmguard` 包装可据此感知）。
-6. **不依赖系统 rm 存在与否**：`passthrough` 走 `rm.real`；找不到原 rm 会明确报错（绝不静默真删）。
+5. **破坏性操作需确认**：`install`/`uninstall`/`purge`/`switch`/危险配置（`policy=passthrough`、`cross=true`、`auto-purge-*`非0）需先 `agree` 同意条款 + 显式确认（交互 `y` 默认 No，或 `--yes`）。未同意直接拒绝。
+6. **退出码**：put/restore/purge 失败返回 1（`rmguard` 包装可据此感知）；被门槛拒绝也返回 1。
+7. **不依赖系统 rm 存在与否**：`passthrough` 走 `rm.real`；找不到原 rm 会明确报错（绝不静默真删）。
 
 ---
 
