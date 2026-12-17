@@ -13,27 +13,36 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const wrapperMarker = "# rmguard-wrapper"
 
-// wrapperScript 是放到 rm 位置的包装。
+// wrapperScript 是放到 rm 位置的包装（薄壳：只转发给 rmguard rm，策略全在 Go 里）。
 const wrapperScript = `#!/bin/sh
 # rmguard-wrapper
-REAL=%REAL%
-if [ "${RMGUARD_REAL:-0}" = "1" ]; then
-  # busybox: 改名后符号链接按调用名找 applet 会失败，需带 applet 名
-  if [ -L "$REAL" ] && [ "$(readlink "$REAL")" = "/bin/busybox" ]; then
-    exec /bin/busybox rm "$@"
-  fi
-  exec "$REAL" "$@"
-fi
-exec %RMGUARD% put "$@"
+exec %RMGUARD% rm "$@"
 `
 
-// findRmPath 定位真实 rm 入口。
+// rmLocation 返回 rm 所在位置（包装/原样 rm 的路径，不含 .real）。
+func rmLocation() string {
+	for _, p := range []string{"/usr/bin/rm", "/bin/rm"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// findRmPath 定位真实 rm 入口。已安装时用备份 rm.real；未安装用原样 rm。
 func findRmPath() (string, error) {
-	// 优先 /usr/bin/rm（coreutils 独立二进制）
+	// 已安装：用备份（原 rm 改名而来）
+	for _, p := range []string{"/usr/bin/rm.real", "/bin/rm.real"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, nil
+		}
+	}
+	// 未安装：原样 rm
 	if st, err := os.Stat("/usr/bin/rm"); err == nil && !st.IsDir() {
 		if link, err := os.Readlink("/usr/bin/rm"); err != nil || !strings.Contains(link, "busybox") {
 			return "/usr/bin/rm", nil
@@ -45,6 +54,23 @@ func findRmPath() (string, error) {
 	return "", fmt.Errorf("找不到 rm")
 }
 
+// execRealRm 透传给原 rm 真删（busybox 按调用名找 applet，需带 applet 名）。
+func execRealRm(args []string) {
+	real, err := findRmPath()
+	if err != nil {
+		fatal(err)
+	}
+	if link, err := os.Readlink(real); err == nil && strings.Contains(link, "busybox") {
+		// busybox 符号链接：/bin/busybox rm ...
+		if err := syscall.Exec("/bin/busybox", append([]string{"/bin/busybox", "rm"}, args...), os.Environ()); err != nil {
+			fatal(err)
+		}
+	}
+	if err := syscall.Exec(real, append([]string{real}, args...), os.Environ()); err != nil {
+		fatal(err)
+	}
+}
+
 // rmGuardBinPath 是安装后 rmguard 二进制的固定位置。
 func rmGuardBinPath() string {
 	return "/usr/local/bin/rmguard"
@@ -52,9 +78,9 @@ func rmGuardBinPath() string {
 
 // cmdInstall 劫持 rm。
 func cmdInstall() {
-	rmPath, err := findRmPath()
-	if err != nil {
-		fatal(err)
+	rmPath := rmLocation()
+	if rmPath == "" {
+		fatal("找不到 rm 位置")
 	}
 	realPath := rmPath + ".real"
 	// 防重复安装
@@ -85,24 +111,23 @@ func cmdInstall() {
 	os.Chmod(rmGuardBinPath(), 0o755)
 	fmt.Printf("✓ 已装 rmguard 到 %s\n", rmGuardBinPath())
 
-	// 3) 写包装
-	script := strings.ReplaceAll(wrapperScript, "%REAL%", realPath)
-	script = strings.ReplaceAll(script, "%RMGUARD%", rmGuardBinPath())
+	// 3) 写包装（薄壳）
+	script := strings.ReplaceAll(wrapperScript, "%RMGUARD%", rmGuardBinPath())
 	if err := os.WriteFile(rmPath, []byte(script), 0o755); err != nil {
 		// 回滚
 		os.Rename(realPath, rmPath)
 		fatal(fmt.Errorf("写包装失败(已回滚): %w", err))
 	}
 	fmt.Printf("✓ 已装包装: %s (rm 现走 rmguard)\n", rmPath)
-	fmt.Printf("  真删入口: RMGUARD_REAL=1 rm ... 或 rmguard purge\n")
+	fmt.Printf("  策略(配置文件 policy): move=移到桶 | passthrough=真删透传 | centralized=中心化跨区\n")
 	fmt.Printf("  卸载还原: rmguard uninstall\n")
 }
 
 // cmdUninstall 卸载并还原原 rm（逐字节）。
 func cmdUninstall() {
-	rmPath, err := findRmPath()
-	if err != nil {
-		fatal(err)
+	rmPath := rmLocation()
+	if rmPath == "" {
+		fatal("找不到 rm 位置")
 	}
 	realPath := rmPath + ".real"
 	// 校验当前 rm 是我们的包装
@@ -147,23 +172,35 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
-// cmdStatusInstall 显示安装状态。
+// cmdStatusInstall 显示安装状态（含包装被 coreutils 升级覆盖检测）。
 func cmdStatusInstall() {
-	rmPath, err := findRmPath()
-	if err != nil {
+	wrapper := ""
+	for _, p := range []string{"/usr/bin/rm", "/bin/rm"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			wrapper = p
+			break
+		}
+	}
+	if wrapper == "" {
 		fmt.Println("rm: 未找到")
 		return
 	}
-	realPath := rmPath + ".real"
-	if b, err := os.ReadFile(rmPath); err == nil && strings.Contains(string(b), wrapperMarker) {
-		backupOK := false
-		if st, err := os.Stat(realPath); err == nil {
-			backupOK = st.Size() > 0
-		}
-		fmt.Printf("rm 已劫持 ✓ (%s) | 原 rm 备份 %s %s\n", rmPath, realPath, map[bool]string{true: "✓", false: "✗"}[backupOK])
+	realPath := wrapper + ".real"
+	backupOK := false
+	if st, err := os.Stat(realPath); err == nil {
+		backupOK = st.Size() > 0
+	}
+	if b, err := os.ReadFile(wrapper); err == nil && strings.Contains(string(b), wrapperMarker) {
+		fmt.Printf("rm 已劫持 ✓ (%s) | 原 rm 备份 %s %s\n", wrapper, realPath, map[bool]string{true: "✓", false: "✗"}[backupOK])
 		return
 	}
-	fmt.Printf("rm 未劫持（%s 是原样）\n", rmPath)
+	// 包装标记没了但备份在 → coreutils 升级覆盖了包装
+	if backupOK {
+		fmt.Printf("⚠ %s 不是 rmguard 包装，但 %s 备份还在 → 包装可能被 coreutils 升级覆盖\n", wrapper, realPath)
+		fmt.Printf("  建议: rmguard uninstall && rmguard install (重装), 或手动检查\n")
+		return
+	}
+	fmt.Printf("rm 未劫持（%s 是原样）\n", wrapper)
 }
 
 var _ = exec.Command // 保留 import

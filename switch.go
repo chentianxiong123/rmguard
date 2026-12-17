@@ -14,18 +14,15 @@ type trashEntry struct {
 	E   entry  // 条目
 }
 
-// collectAllEntries 收集所有回收目录的全部条目。
+// collectAllEntries 收集所有回收条目（来自 DB）。
 func collectAllEntries() ([]trashEntry, error) {
-	dirs, err := allTrashDirs()
+	entries, err := loadAllEntries()
 	if err != nil {
 		return nil, err
 	}
 	var out []trashEntry
-	for _, d := range dirs {
-		entries, _ := loadEntries(d)
-		for _, e := range entries {
-			out = append(out, trashEntry{Dir: d, E: e})
-		}
+	for _, e := range entries {
+		out = append(out, trashEntry{Dir: filepath.Dir(e.Trash), E: e})
 	}
 	return out, nil
 }
@@ -47,7 +44,7 @@ func targetTrashDir(mode string, cfg Config, orig string) (string, error) {
 	return trashDirFor(mounts, orig)
 }
 
-// cmdSwitch 切换模式并同步位置。
+// cmdSwitch 切换模式并同步位置（更新 DB 里的 trash_path）。
 func cmdSwitch(newMode string) {
 	if newMode != "per-partition" && newMode != "unified" {
 		fatal("用法: rmguard switch per-partition|unified")
@@ -83,24 +80,12 @@ func cmdSwitch(newMode string) {
 			need++
 			continue
 		}
-		// 更新索引: 从旧目录移除, 写入新目录
-		removeEntryByPath(te.Dir, te.E)
+		// 更新 DB: 删除旧记录, 写入新位置
+		removeEntryByTrash(te.E.Trash)
 		recordMove(te.E.Orig, dest)
 		moved++
 	}
 	cfg.Mode = newMode
 	saveConfig(cfg)
 	fmt.Printf("✓ 已切换到 %s 模式: 移动 %d, 已在位 %d, 需人工处理 %d\n", newMode, moved, stayed, need)
-}
-
-// removeEntryByPath 从目录索引里移除指定条目。
-func removeEntryByPath(dir string, e entry) {
-	entries, _ := loadEntries(dir)
-	var kept []entry
-	for _, x := range entries {
-		if x.Trash != e.Trash {
-			kept = append(kept, x)
-		}
-	}
-	writeEntries(dir, kept)
 }

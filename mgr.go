@@ -1,10 +1,9 @@
 package main
 
-// mgr.go — 边车元数据 + list/restore/purge/status
+// mgr.go — 数据库驱动 list/restore/purge/status
+// 清单在 SQLite(按删除时间排序)；垃圾文件在磁盘(分区桶/统一桶)。
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,53 +11,15 @@ import (
 	"time"
 )
 
-// entry 是回收站的一条记录（边车）。
+// entry 是回收站的一条记录。
 type entry struct {
 	Orig  string `json:"orig"`  // 原路径
 	Trash string `json:"trash"` // 回收站里的路径
 	Time  string `json:"time"`  // 删除时间 RFC3339
+	Size  int64  `json:"size"`  // 字节
 }
 
-// indexPath 返回回收目录的边车索引文件路径。
-func indexPath(trashDir string) string {
-	return filepath.Join(trashDir, ".rmguard-index.jsonl")
-}
-
-// recordMove 追加一条边车记录。
-func recordMove(orig, trash string) error {
-	e := entry{Orig: orig, Trash: trash, Time: time.Now().Format(time.RFC3339)}
-	b, _ := json.Marshal(e)
-	f, err := os.OpenFile(indexPath(filepath.Dir(trash)), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(append(b, '\n'))
-	return err
-}
-
-// loadEntries 读取某回收目录的所有记录。
-func loadEntries(trashDir string) ([]entry, error) {
-	f, err := os.Open(indexPath(trashDir))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	defer f.Close()
-	var entries []entry
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		var e entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
-			entries = append(entries, e)
-		}
-	}
-	return entries, sc.Err()
-}
-
-// allTrashDirs 返回所有存在的回收目录（~/.rmguard-trash + 各挂载点 .rmguard-trash-*）。
+// allTrashDirs 返回所有存在的回收目录（~/.rmguard-trash + 各挂载点 .rmguard-trash-* + 配置桶）。
 func allTrashDirs() ([]string, error) {
 	mounts, err := readMounts()
 	if err != nil {
@@ -75,7 +36,6 @@ func allTrashDirs() ([]string, error) {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	// 配置指定的统一回收站也要纳入扫描
 	if cfg, err := loadConfig(); err == nil && cfg.TrashDir != "" {
 		add(cfg.TrashDir)
 	}
@@ -89,52 +49,54 @@ func allTrashDirs() ([]string, error) {
 	return dirs, nil
 }
 
-// cmdList 列出所有回收站条目。
+// cmdList 按删除时间排序列出全部条目。
 func cmdList() {
-	dirs, err := allTrashDirs()
+	entries, err := loadAllEntries()
 	if err != nil {
-		fatal(err)
+		fmt.Fprintln(os.Stderr, "读取数据库失败:", err)
+		return
 	}
-	total := 0
-	for _, d := range dirs {
-		entries, err := loadEntries(d)
-		if err != nil || len(entries) == 0 {
-			continue
-		}
-		fmt.Printf("回收站: %s\n", d)
-		for _, e := range entries {
-			fmt.Printf("  %s  <-  %s  (删于 %s)\n", e.Trash, e.Orig, e.Time)
-			total++
-		}
-	}
-	if total == 0 {
+	if len(entries) == 0 {
 		fmt.Println("回收站为空")
+		return
 	}
-	fmt.Printf("共 %d 条\n", total)
+	for _, e := range entries {
+		fmt.Printf("  %s  <-  %s  (删于 %s)\n", e.Trash, e.Orig, e.Time)
+	}
+	fmt.Printf("共 %d 条\n", len(entries))
 }
 
-// cmdRestore 按名字/子串还原。
+// cmdRestore 按名字/子串还原（目标已存在则拒绝覆盖）。
 func cmdRestore(name string) {
 	if name == "" {
 		fatal("用法: rmguard restore <名字>")
 	}
-	dirs, _ := allTrashDirs()
+	entries, err := loadAllEntries()
+	if err != nil {
+		fatal(err)
+	}
 	n := 0
-	for _, d := range dirs {
-		entries, _ := loadEntries(d)
-		for i, e := range entries {
-			if !strings.Contains(e.Orig, name) && !strings.Contains(filepath.Base(e.Trash), name) {
-				continue
-			}
-			if err := os.Rename(e.Trash, e.Orig); err != nil {
-				fmt.Fprintf(os.Stderr, "还原失败 %s: %v\n", e.Trash, err)
-				continue
-			}
-			// 从索引移除
-			removeEntry(d, i, e)
-			fmt.Printf("✓ 还原 %s -> %s\n", e.Trash, e.Orig)
-			n++
+	for _, e := range entries {
+		if !strings.Contains(e.Orig, name) && !strings.Contains(filepath.Base(e.Trash), name) {
+			continue
 		}
+		// 目标已存在 → 拒绝（防覆盖真删原文件）
+		if _, err := os.Lstat(e.Orig); err == nil {
+			fmt.Fprintf(os.Stderr, "✗ 还原目标已存在, 拒绝覆盖: %s (需先处理目标)\n", e.Orig)
+			continue
+		}
+		if err := os.Rename(e.Trash, e.Orig); err != nil {
+			if os.IsNotExist(err) {
+				removeEntryByTrash(e.Trash)
+				fmt.Fprintf(os.Stderr, "✗ 还原失败(文件已不在, 清理记录) %s\n", e.Trash)
+			} else {
+				fmt.Fprintf(os.Stderr, "还原失败 %s: %v\n", e.Trash, err)
+			}
+			continue
+		}
+		removeEntryByTrash(e.Trash)
+		fmt.Printf("✓ 还原 %s -> %s\n", e.Trash, e.Orig)
+		n++
 	}
 	if n == 0 {
 		fmt.Println("没有匹配的还原项")
@@ -143,71 +105,59 @@ func cmdRestore(name string) {
 
 // cmdPurge 真删（可选 --age N 天）。
 func cmdPurge(ageDays int) {
-	dirs, _ := allTrashDirs()
+	entries, err := loadAllEntries()
+	if err != nil {
+		fatal(err)
+	}
 	cutoff := time.Time{}
 	if ageDays > 0 {
 		cutoff = time.Now().AddDate(0, 0, -ageDays)
 	}
 	n := 0
-	for _, d := range dirs {
-		entries, _ := loadEntries(d)
-		kept := entries[:0]
-		for _, e := range entries {
-			if !cutoff.IsZero() {
-				if t, err := time.Parse(time.RFC3339, e.Time); err == nil && t.After(cutoff) {
-					kept = append(kept, e)
-					continue
-				}
-			}
-			if err := os.Remove(e.Trash); err == nil {
-				fmt.Printf("✓ 已真删 %s\n", e.Trash)
-				n++
-			} else {
-				kept = append(kept, e)
+	for _, e := range entries {
+		if !cutoff.IsZero() {
+			if t, err := time.Parse(time.RFC3339, e.Time); err == nil && t.After(cutoff) {
+				continue
 			}
 		}
-		writeEntries(d, kept)
+		// 回收站文件已被手动删掉（绕过 rmguard）→ 清理僵尸记录
+		if _, err := os.Lstat(e.Trash); err != nil {
+			removeEntryByTrash(e.Trash)
+			fmt.Printf("✓ 清理僵尸记录(文件已不在): %s\n", e.Trash)
+			n++
+			continue
+		}
+		if err := os.RemoveAll(e.Trash); err == nil {
+			removeEntryByTrash(e.Trash)
+			fmt.Printf("✓ 已真删 %s\n", e.Trash)
+			n++
+		} else {
+			fmt.Fprintf(os.Stderr, "✗ 真删失败 %s: %v\n", e.Trash, err)
+		}
 	}
 	fmt.Printf("共真删 %d 条\n", n)
 }
 
-// cmdStatus 显示各回收站占用。
+// cmdStatus 显示记录数与占用。
 func cmdStatus() {
+	var dbSize int64
+	if entries, err := loadAllEntries(); err == nil {
+		for _, e := range entries {
+			dbSize += e.Size
+		}
+	}
+	var diskSize int64
 	dirs, _ := allTrashDirs()
 	for _, d := range dirs {
-		var size int64
 		filepath.Walk(d, func(p string, info os.FileInfo, err error) error {
 			if err == nil && !info.IsDir() && filepath.Base(p) != ".rmguard-index.jsonl" {
-				size += info.Size()
+				diskSize += info.Size()
 			}
 			return nil
 		})
-		entries, _ := loadEntries(d)
-		fmt.Printf("%s: %d 条, %s\n", d, len(entries), humanSize(size))
 	}
-}
-
-func removeEntry(dir string, idx int, e entry) {
-	entries, _ := loadEntries(dir)
-	var kept []entry
-	for i, x := range entries {
-		if i != idx {
-			kept = append(kept, x)
-		}
-	}
-	writeEntries(dir, kept)
-}
-
-func writeEntries(dir string, entries []entry) {
-	f, err := os.OpenFile(indexPath(dir), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	for _, e := range entries {
-		b, _ := json.Marshal(e)
-		f.Write(append(b, '\n'))
-	}
+	fmt.Printf("回收站: %d 条记录, 记录大小 %s, 磁盘占用 %s\n",
+		dbCount(), humanSize(dbSize), humanSize(diskSize))
 }
 
 func humanSize(n int64) string {

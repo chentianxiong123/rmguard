@@ -150,4 +150,31 @@ exec rmguard put "$@"
 
 ---
 
+## 12. 数据库 + 策略引擎（工程化）
+
+**数据库（自己维护垃圾桶，SQLite 纯 Go 静态）**：
+- `~/.local/share/rmguard/trash.db`，表 `trash(id, orig, trash_path, deleted_at, size)`。
+- `list` 按 `deleted_at` 排序（`ORDER BY`）；`restore/purge` 走 DB；`--age N` 按删除时间过滤。
+- 垃圾文件仍在磁盘（分区桶/统一桶），清单在 DB。僵尸记录（绕过 rmguard 手动删桶文件）自动清理。
+- 依赖 `modernc.org/sqlite`（无 CGO，单二进制静态）。
+
+**策略引擎（包装薄壳 `exec rmguard rm`，策略在配置文件）**：
+- `policy=move`（默认）：移到回收站（按 mode 分区桶/统一桶）。
+- `policy=passthrough`：真删透传（exec 原 rm，保留参数/退出码）。
+- `policy=centralized`：中心化跨区移动（统一桶 + 允许跨分区拷贝）。
+- **不再用易误设的 `RMGUARD_REAL` env**——策略全在 Go 读配置。
+
+**关键修复（工程化）**：
+- 根/挂载点/Protected 列表**拒绝删除**（`rm -rf /`、`rm -rf /bin`、`rm -rf /mnt/shared` 防护）。
+- restore **目标已存在拒绝覆盖**（防真删原文件）。
+- `-` 开头文件名正确处理（已知 rm 选项跳过，其余视为路径）。
+- coreutils 升级覆盖包装检测（`status` 提示重装）。
+- busybox applet 透传（`/bin/busybox rm`）。
+- 跨分区拷贝保留权限/时间戳/符号链接。
+
+**单元测试**：`go test ./...`（findMount/sameDevice/isProtected/config/unescape/humanSize/dataDir 全过）。
+**交叉编译**：linux/darwin/arm64/windows/amd64（带 SQLite）全通过。
+
+---
+
 *研究阶段文档。下一步：容器内原型验证，本机零改动。*

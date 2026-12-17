@@ -73,11 +73,35 @@ func trashDirFor(mounts []mountInfo, path string) (string, error) {
 	return filepath.Join(mnt.mountPoint, fmt.Sprintf(".rmguard-trash-%d", os.Getuid())), nil
 }
 
-// put 把 path 移进回收站。mode:
-//   - "per-partition"（默认）: 回收站建在文件所在分区（同分区 rename 原子）
-//   - "unified"（统一）: 用 trashDir 作为唯一回收站；文件跨分区时默认拒绝(--cross 可选)
-// allowCross=true 时跨分区退化为拷贝+删。
-func put(path string, allowCross bool, mode, trashDir string) error {
+// isProtected 判断路径是否禁止删除：根目录 / 挂载点本身 / 配置 Protected 列表(精确匹配)。
+// 只保护"删除整棵/整个挂载"的灾难；子路径（如 /usr/local/bin/x）允许进回收站（可恢复）。
+func isProtected(path string, mounts []mountInfo, cfg Config) bool {
+	clean := filepath.Clean(path)
+	if clean == "/" || clean == "." || clean == ".." {
+		return true
+	}
+	// 挂载点本身（含根挂载点以外的任何挂载点，如 /mnt/shared、/home）
+	if mnt := findMount(mounts, clean); mnt != nil && clean == mnt.mountPoint {
+		return true
+	}
+	// 受保护列表（精确匹配，用户可扩展）
+	for _, p := range strings.Split(cfg.Protected, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if clean == filepath.Clean(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// put 把 path 移进回收站。策略与位置全部由 cfg(配置文件)决定：
+//   - mode=per-partition: 回收站建在文件所在分区（同分区 rename 原子）
+//   - mode=unified: 用 cfg.TrashDir 作为唯一回收站；文件跨分区默认拒绝(cfg.Cross 可选)
+//   - 受保护路径(根/挂载点/Protected) 拒绝删除
+func put(path string, cfg Config) error {
 	mounts, err := readMounts()
 	if err != nil {
 		return err
@@ -85,6 +109,10 @@ func put(path string, allowCross bool, mode, trashDir string) error {
 	if _, err := os.Lstat(path); err != nil {
 		return err
 	}
+	if isProtected(path, mounts, cfg) {
+		return fmt.Errorf("受保护路径, 拒绝删除: %s", path)
+	}
+	mode, trashDir, allowCross := cfg.Mode, cfg.TrashDir, cfg.Cross
 	if mode == "unified" {
 		if trashDir == "" {
 			home, _ := os.UserHomeDir()
