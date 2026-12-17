@@ -42,6 +42,13 @@ func main() {
 	case "status":
 		cmdStatusInstall()
 		cmdStatus()
+	case "switch":
+		if len(args) == 0 {
+			fatal("用法: rmguard switch per-partition|unified")
+		}
+		cmdSwitch(args[0])
+	case "config":
+		cmdConfig(args)
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -51,10 +58,12 @@ func main() {
 	}
 }
 
-// cmdPut 把文件移进同分区回收站。跳过 rm 的选项(-rf 等)，支持 --cross / --trash-dir。
+// cmdPut 把文件移进回收站。模式/跨分区/回收目录默认来自配置文件，参数只作一次性覆盖。
 func cmdPut(args []string) {
-	allowCross := false
-	trashOverride := ""
+	cfg, _ := loadConfig()
+	allowCross := cfg.Cross
+	mode := cfg.Mode
+	trashDir := cfg.TrashDir
 	endOpts := false
 	var paths []string
 	for i := 0; i < len(args); i++ {
@@ -65,9 +74,12 @@ func cmdPut(args []string) {
 				endOpts = true
 			case a == "--cross":
 				allowCross = true
+			case a == "--mode" && i+1 < len(args):
+				i++
+				mode = args[i]
 			case a == "--trash-dir" && i+1 < len(args):
 				i++
-				trashOverride = args[i]
+				trashDir = args[i]
 			case strings.HasPrefix(a, "-"):
 				continue // rm 的选项，跳过
 			default:
@@ -78,13 +90,16 @@ func cmdPut(args []string) {
 		}
 	}
 	if len(paths) == 0 {
-		fatal("用法: rmguard put <path...> [--cross] [--trash-dir <dir>]")
+		fatal("用法: rmguard put <path...> [--mode per-partition|unified] [--trash-dir <dir>] [--cross]")
+	}
+	if mode != "per-partition" && mode != "unified" {
+		fatal("mode 必须是 per-partition 或 unified")
 	}
 	for _, p := range paths {
-		if err := put(p, allowCross, trashOverride); err != nil {
+		if err := put(p, allowCross, mode, trashDir); err != nil {
 			fmt.Fprintf(os.Stderr, "✗ %s: %v\n", p, err)
 		} else {
-			fmt.Printf("✓ %s -> 回收站\n", p)
+			fmt.Printf("✓ %s -> 回收站 (%s)\n", p, mode)
 		}
 	}
 }
@@ -93,13 +108,23 @@ func usage() {
 	fmt.Print(`rmguard — 防 rm 误删 · 同分区回收站
 
 用法:
-  rmguard put <path...> [--cross]   移进同分区回收站(--cross 允许跨分区=拷贝+删)
+  rmguard put <path...> [--mode per-partition|unified] [--trash-dir <dir>] [--cross]
+                                  移进回收站
+                                  模式: per-partition=分区桶(默认, 同分区rename原子)
+                                        unified=统一桶(单一回收站, 跨分区默认拒绝)
   rmguard install                   劫持 rm(改名备份原 rm + 装包装)
   rmguard uninstall                 卸载并还原原 rm(逐字节)
   rmguard list                      列出回收站条目
   rmguard restore <名字>            还原
   rmguard purge [--age N]           真删(默认全部; --age N 只删 N 天前)
   rmguard status                    显示状态与占用
+  rmguard config [key=value...]     查看/设置配置(模式由配置文件决定, 非参数)
+  rmguard switch per-partition|unified  切换模式并同步回收位置
+
+配置(默认 ~/.config/rmguard/config):
+  mode=per-partition   per-partition=分区桶 | unified=统一桶
+  trash-dir=           unified 的唯一回收站(空=~/.rmguard-trash)
+  cross=false          是否允许跨分区(默认拒绝)
 
 说明:
   - 原 rm 只改名备份为 <rm>.real, 永不删除, 随时可还原。

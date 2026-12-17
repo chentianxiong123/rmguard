@@ -75,6 +75,10 @@ func allTrashDirs() ([]string, error) {
 		}
 	}
 	home, _ := os.UserHomeDir()
+	// 配置指定的统一回收站也要纳入扫描
+	if cfg, err := loadConfig(); err == nil && cfg.TrashDir != "" {
+		add(cfg.TrashDir)
+	}
 	add(filepath.Join(home, ".rmguard-trash"))
 	for _, m := range mounts {
 		if m.mountPoint == "/" {

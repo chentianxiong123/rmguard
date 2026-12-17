@@ -110,9 +110,11 @@ func trashDirFor(mounts []mountInfo, path string) (string, error) {
 	return filepath.Join(mnt.mountPoint, fmt.Sprintf(".rmguard-trash-%d", os.Getuid())), nil
 }
 
-// put 把 path 移进同分区回收站。allowCross=true 时跨分区退化为拷贝+删。
-// trashOverride 非空时用指定回收目录（全局）；否则按文件所在分区本地建回收站。
-func put(path string, allowCross bool, trashOverride string) error {
+// put 把 path 移进回收站。mode:
+//   - "per-partition"（默认）: 回收站建在文件所在分区（同分区 rename 原子）
+//   - "unified"（统一）: 用 trashDir 作为唯一回收站；文件跨分区时默认拒绝(--cross 可选)
+// allowCross=true 时跨分区退化为拷贝+删。
+func put(path string, allowCross bool, mode, trashDir string) error {
 	mounts, err := readMounts()
 	if err != nil {
 		return err
@@ -120,8 +122,13 @@ func put(path string, allowCross bool, trashOverride string) error {
 	if _, err := os.Lstat(path); err != nil {
 		return err
 	}
-	trashDir := trashOverride
-	if trashDir == "" {
+	if mode == "unified" {
+		if trashDir == "" {
+			home, _ := os.UserHomeDir()
+			trashDir = filepath.Join(home, ".rmguard-trash")
+		}
+	} else {
+		// per-partition: 文件所在分区本地建回收站
 		trashDir, err = trashDirFor(mounts, path)
 		if err != nil {
 			return err
