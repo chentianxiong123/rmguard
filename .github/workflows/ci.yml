@@ -40,3 +40,17 @@ jobs:
         with:
           name: coverage
           path: coverage.out
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+      - name: Build static binary
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o rmguard .
+      - name: Run container integration tests
+        run: |
+          docker run --rm -v "$PWD:/rmguard" alpine:3.20 sh /rmguard/test-integration.sh

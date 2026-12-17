@@ -17,9 +17,10 @@ func main() {
 	}
 	cmd := os.Args[1]
 	args := os.Args[2:]
+	code := 0
 	switch cmd {
 	case "put":
-		cmdPut(args)
+		code = cmdPut(args)
 	case "rm":
 		cmdRm(args) // 包装入口(策略引擎)
 	case "install":
@@ -32,7 +33,7 @@ func main() {
 		if len(args) == 0 {
 			fatal("用法: rmguard restore <名字>")
 		}
-		cmdRestore(args[0])
+		code = cmdRestore(args[0])
 	case "purge":
 		age := 0
 		for i, a := range args {
@@ -40,7 +41,7 @@ func main() {
 				age, _ = strconv.Atoi(args[i+1])
 			}
 		}
-		cmdPurge(age)
+		code = cmdPurge(age)
 	case "status":
 		cmdStatusInstall()
 		cmdStatus()
@@ -60,20 +61,38 @@ func main() {
 		usage()
 		os.Exit(1)
 	}
+	if code != 0 {
+		os.Exit(code)
+	}
 }
 
-// knownRmFlags 是 rm 的选项，put 要跳过；其余 "-" 开头视为路径(处理 -foo 文件名)。
-var knownRmFlags = map[string]bool{
-	"-r": true, "-R": true, "-f": true, "-i": true, "-I": true,
-	"-d": true, "-v": true, "--recursive": true, "--force": true,
-	"--interactive": true, "--dir": true, "--verbose": true, "--one-file-system": true,
-	"--preserve-root": true, "--no-preserve-root": true, "--help": true, "--version": true,
+// isRmFlag 判断是否 rm 选项（短选项组合如 -rf，或长选项 --xxx）。
+// 未知短选项组合（如 -foo）视为路径，处理 "-" 开头文件名。
+func isRmFlag(a string) bool {
+	if strings.HasPrefix(a, "--") {
+		return true // 长选项跳过
+	}
+	if !strings.HasPrefix(a, "-") || len(a) < 2 {
+		return false
+	}
+	for _, c := range a[1:] {
+		if !strings.ContainsRune("rRfIiDdv", c) {
+			return false // 含非已知短选项字符 → 可能是 -foo 路径
+		}
+	}
+	return true
 }
 
 // cmdPut 把文件移进回收站。策略/位置来自配置文件，参数只作一次性覆盖。
-func cmdPut(args []string) {
+// 返回退出码（0=全部成功, 1=有失败）。
+func cmdPut(args []string) int {
 	maybeAutoPurge() // 访问时按配置自动清理（默认关闭=手动）
 	cfg, _ := loadConfig()
+	return putArgs(args, cfg)
+}
+
+// putArgs 解析 rm 风格参数并执行 put（cfg 由调用方决定，可被覆盖）。
+func putArgs(args []string, cfg Config) int {
 	endOpts := false
 	var paths []string
 	for i := 0; i < len(args); i++ {
@@ -94,11 +113,11 @@ func cmdPut(args []string) {
 				i++
 				cfg.Policy = args[i]
 			case strings.HasPrefix(a, "-"):
-				if !knownRmFlags[a] && !strings.HasPrefix(a, "--") {
-					// 不是已知 rm 选项、也不是长选项: 视为路径(处理 -foo)
+				if !isRmFlag(a) {
+					// 不是 rm 选项: 视为路径(处理 -foo 文件名)
 					paths = append(paths, a)
 				}
-				// 已知 rm 选项或 --xxx 长选项: 跳过
+				// rm 选项: 跳过
 			default:
 				paths = append(paths, a)
 			}
@@ -112,13 +131,19 @@ func cmdPut(args []string) {
 	if cfg.Mode != "per-partition" && cfg.Mode != "unified" {
 		fatal("mode 必须是 per-partition 或 unified")
 	}
+	fail := 0
 	for _, p := range paths {
 		if err := put(p, cfg); err != nil {
 			fmt.Fprintf(os.Stderr, "✗ %s: %v\n", p, err)
+			fail++
 		} else {
 			fmt.Printf("✓ %s -> 回收站 (%s)\n", p, cfg.Mode)
 		}
 	}
+	if fail > 0 {
+		return 1
+	}
+	return 0
 }
 
 // cmdRm 是包装 rm 的入口（策略引擎）。包装 = 薄壳 `exec rmguard rm "$@"`。
@@ -135,9 +160,9 @@ func cmdRm(args []string) {
 	case "centralized":
 		cfg.Mode = "unified"
 		cfg.Cross = true
-		cmdPut(args)
+		putArgs(args, cfg)
 	default: // move
-		cmdPut(args)
+		putArgs(args, cfg)
 	}
 }
 

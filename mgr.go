@@ -67,8 +67,8 @@ func cmdList() {
 	fmt.Printf("共 %d 条\n", len(entries))
 }
 
-// cmdRestore 按名字/子串还原（目标已存在则拒绝覆盖）。
-func cmdRestore(name string) {
+// cmdRestore 按名字/子串还原（目标已存在则拒绝覆盖）。返回退出码。
+func cmdRestore(name string) int {
 	if name == "" {
 		fatal("用法: rmguard restore <名字>")
 	}
@@ -77,6 +77,7 @@ func cmdRestore(name string) {
 		fatal(err)
 	}
 	n := 0
+	refused := 0
 	for _, e := range entries {
 		if !strings.Contains(e.Orig, name) && !strings.Contains(filepath.Base(e.Trash), name) {
 			continue
@@ -84,6 +85,7 @@ func cmdRestore(name string) {
 		// 目标已存在 → 拒绝（防覆盖真删原文件）
 		if _, err := os.Lstat(e.Orig); err == nil {
 			fmt.Fprintf(os.Stderr, "✗ 还原目标已存在, 拒绝覆盖: %s (需先处理目标)\n", e.Orig)
+			refused++
 			continue
 		}
 		if err := os.Rename(e.Trash, e.Orig); err != nil {
@@ -93,6 +95,7 @@ func cmdRestore(name string) {
 			} else {
 				fmt.Fprintf(os.Stderr, "还原失败 %s: %v\n", e.Trash, err)
 			}
+			refused++
 			continue
 		}
 		removeEntryByTrash(e.Trash)
@@ -102,10 +105,14 @@ func cmdRestore(name string) {
 	if n == 0 {
 		fmt.Println("没有匹配的还原项")
 	}
+	if refused > 0 {
+		return 1
+	}
+	return 0
 }
 
-// cmdPurge 真删（可选 --age N 天）。
-func cmdPurge(ageDays int) {
+// cmdPurge 真删（可选 --age N 天）。返回退出码。
+func cmdPurge(ageDays int) int {
 	entries, err := loadAllEntries()
 	if err != nil {
 		fatal(err)
@@ -115,6 +122,7 @@ func cmdPurge(ageDays int) {
 		cutoff = time.Now().AddDate(0, 0, -ageDays)
 	}
 	n := 0
+	failed := 0
 	for _, e := range entries {
 		if !cutoff.IsZero() {
 			if t, err := time.Parse(time.RFC3339, e.Time); err == nil && t.After(cutoff) {
@@ -134,9 +142,14 @@ func cmdPurge(ageDays int) {
 			n++
 		} else {
 			fmt.Fprintf(os.Stderr, "✗ 真删失败 %s: %v\n", e.Trash, err)
+			failed++
 		}
 	}
 	fmt.Printf("共真删 %d 条\n", n)
+	if failed > 0 {
+		return 1
+	}
+	return 0
 }
 
 // cmdStatus 显示记录数与占用。
