@@ -97,12 +97,19 @@ func isProtected(path string, mounts []mountInfo, cfg Config) bool {
 	return false
 }
 
+// readMountsFn 是可注入的 readMounts（测试可替换为合成挂载表）。
+var readMountsFn = readMounts
+
 // put 把 path 移进回收站。策略与位置全部由 cfg(配置文件)决定：
 //   - mode=per-partition: 回收站建在文件所在分区（同分区 rename 原子）
 //   - mode=unified: 用 cfg.TrashDir 作为唯一回收站；文件跨分区默认拒绝(cfg.Cross 可选)
 //   - 受保护路径(根/挂载点/Protected) 拒绝删除
 func put(path string, cfg Config) error {
-	mounts, err := readMounts()
+	// 相对路径(如 rm foo) 解析为绝对，否则分区监测/挂载匹配失效
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	mounts, err := readMountsFn()
 	if err != nil {
 		return err
 	}

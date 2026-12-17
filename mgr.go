@@ -21,7 +21,7 @@ type entry struct {
 
 // allTrashDirs 返回所有存在的回收目录（~/.rmguard-trash + 各挂载点 .rmguard-trash-* + 配置桶）。
 func allTrashDirs() ([]string, error) {
-	mounts, err := readMounts()
+	mounts, err := readMountsFn()
 	if err != nil {
 		return nil, err
 	}

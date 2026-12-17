@@ -37,7 +37,7 @@ func targetTrashDir(mode string, cfg Config, orig string) (string, error) {
 		}
 		return dir, nil
 	}
-	mounts, err := readMounts()
+	mounts, err := readMountsFn()
 	if err != nil {
 		return "", err
 	}

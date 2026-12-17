@@ -10,19 +10,26 @@ import (
 	"strings"
 )
 
+// exit 是可覆盖的 os.Exit（测试可捕获退出码而不退出进程）。
+var exit = os.Exit
+
 func main() {
-	if len(os.Args) < 2 {
+	exit(run(os.Args[1:]))
+}
+
+// run 执行命令并返回退出码（可测；main 只是薄壳 os.Exit(run(...))）。
+func run(args []string) int {
+	if len(args) < 1 {
 		usage()
-		os.Exit(1)
+		return 1
 	}
-	cmd := os.Args[1]
-	args := os.Args[2:]
-	code := 0
+	cmd := args[0]
+	rest := args[1:]
 	switch cmd {
 	case "put":
-		code = cmdPut(args)
+		return cmdPut(rest)
 	case "rm":
-		cmdRm(args) // 包装入口(策略引擎)
+		cmdRm(rest) // 包装入口(策略引擎)
 	case "install":
 		cmdInstall()
 	case "uninstall":
@@ -30,40 +37,38 @@ func main() {
 	case "list":
 		cmdList()
 	case "restore":
-		if len(args) == 0 {
+		if len(rest) == 0 {
 			fatal("用法: rmguard restore <名字>")
 		}
-		code = cmdRestore(args[0])
+		return cmdRestore(rest[0])
 	case "purge":
 		age := 0
-		for i, a := range args {
-			if a == "--age" && i+1 < len(args) {
-				age, _ = strconv.Atoi(args[i+1])
+		for i, a := range rest {
+			if a == "--age" && i+1 < len(rest) {
+				age, _ = strconv.Atoi(rest[i+1])
 			}
 		}
-		code = cmdPurge(age)
+		return cmdPurge(age)
 	case "status":
 		cmdStatusInstall()
 		cmdStatus()
 	case "stats":
 		cmdStats()
 	case "switch":
-		if len(args) == 0 {
+		if len(rest) == 0 {
 			fatal("用法: rmguard switch per-partition|unified")
 		}
-		cmdSwitch(args[0])
+		cmdSwitch(rest[0])
 	case "config":
-		cmdConfig(args)
+		cmdConfig(rest)
 	case "help", "-h", "--help":
 		usage()
 	default:
 		fmt.Fprintf(os.Stderr, "未知命令: %s\n\n", cmd)
 		usage()
-		os.Exit(1)
+		return 1
 	}
-	if code != 0 {
-		os.Exit(code)
-	}
+	return 0
 }
 
 // isRmFlag 判断是否 rm 选项（短选项组合如 -rf，或长选项 --xxx）。
@@ -199,7 +204,8 @@ func usage() {
 `)
 }
 
-func fatal(v any) {
+// fatal 打印错误并退出 1。测试可覆盖它来捕获错误而不退出进程。
+var fatal = func(v any) {
 	fmt.Fprintln(os.Stderr, "错误:", v)
 	os.Exit(1)
 }

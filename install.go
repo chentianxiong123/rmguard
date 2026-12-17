@@ -10,10 +10,15 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+)
+
+// 可覆盖的安装路径（测试指向临时目录，隔离真实系统）。
+var (
+	rmPaths       = []string{"/usr/bin/rm", "/bin/rm"}
+	installBinDir = "/usr/local/bin"
 )
 
 const wrapperMarker = "# rmguard-wrapper"
@@ -26,7 +31,7 @@ exec %RMGUARD% rm "$@"
 
 // rmLocation 返回 rm 所在位置（包装/原样 rm 的路径，不含 .real）。
 func rmLocation() string {
-	for _, p := range []string{"/usr/bin/rm", "/bin/rm"} {
+	for _, p := range rmPaths {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			return p
 		}
@@ -37,43 +42,53 @@ func rmLocation() string {
 // findRmPath 定位真实 rm 入口。已安装时用备份 rm.real；未安装用原样 rm。
 func findRmPath() (string, error) {
 	// 已安装：用备份（原 rm 改名而来）
-	for _, p := range []string{"/usr/bin/rm.real", "/bin/rm.real"} {
+	for _, p := range rmPaths {
+		if st, err := os.Stat(p + ".real"); err == nil && !st.IsDir() {
+			return p + ".real", nil
+		}
+	}
+	// 未安装：原样 rm（跳过 busybox 符号链接，让 /bin/rm 兜底）
+	for _, p := range rmPaths {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			if link, err := os.Readlink(p); err != nil || !strings.Contains(link, "busybox") {
+				return p, nil
+			}
+		}
+	}
+	for _, p := range rmPaths {
+		if _, err := os.Stat(p); err == nil {
 			return p, nil
 		}
-	}
-	// 未安装：原样 rm
-	if st, err := os.Stat("/usr/bin/rm"); err == nil && !st.IsDir() {
-		if link, err := os.Readlink("/usr/bin/rm"); err != nil || !strings.Contains(link, "busybox") {
-			return "/usr/bin/rm", nil
-		}
-	}
-	if _, err := os.Stat("/bin/rm"); err == nil {
-		return "/bin/rm", nil
 	}
 	return "", fmt.Errorf("找不到 rm")
 }
 
-// execRealRm 透传给原 rm 真删（busybox 按调用名找 applet，需带 applet 名）。
+// realRmArgv 构造真实 rm 的 argv（busybox 按调用名找 applet，需带 applet 名）。
+func realRmArgv(real string, args []string) []string {
+	if link, err := os.Readlink(real); err == nil && strings.Contains(link, "busybox") {
+		return append([]string{"/bin/busybox", "rm"}, args...)
+	}
+	return append([]string{real}, args...)
+}
+
+// syscallExec 是可覆盖的 syscall.Exec（测试可捕获 argv 而不替换进程）。
+var syscallExec = syscall.Exec
+
+// execRealRm 透传给原 rm 真删。
 func execRealRm(args []string) {
 	real, err := findRmPath()
 	if err != nil {
 		fatal(err)
 	}
-	if link, err := os.Readlink(real); err == nil && strings.Contains(link, "busybox") {
-		// busybox 符号链接：/bin/busybox rm ...
-		if err := syscall.Exec("/bin/busybox", append([]string{"/bin/busybox", "rm"}, args...), os.Environ()); err != nil {
-			fatal(err)
-		}
-	}
-	if err := syscall.Exec(real, append([]string{real}, args...), os.Environ()); err != nil {
+	argv := realRmArgv(real, args)
+	if err := syscallExec(argv[0], argv, os.Environ()); err != nil {
 		fatal(err)
 	}
 }
 
 // rmGuardBinPath 是安装后 rmguard 二进制的固定位置。
 func rmGuardBinPath() string {
-	return "/usr/local/bin/rmguard"
+	return filepath.Join(installBinDir, "rmguard")
 }
 
 // cmdInstall 劫持 rm。
@@ -104,7 +119,7 @@ func cmdInstall() {
 	if err != nil {
 		fatal(err)
 	}
-	os.MkdirAll("/usr/local/bin", 0o755)
+	os.MkdirAll(installBinDir, 0o755)
 	if err := copyFile(self, rmGuardBinPath()); err != nil {
 		fatal(fmt.Errorf("复制 rmguard 失败: %w", err))
 	}
@@ -174,13 +189,7 @@ func copyFile(src, dst string) error {
 
 // cmdStatusInstall 显示安装状态（含包装被 coreutils 升级覆盖检测）。
 func cmdStatusInstall() {
-	wrapper := ""
-	for _, p := range []string{"/usr/bin/rm", "/bin/rm"} {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			wrapper = p
-			break
-		}
-	}
+	wrapper := rmLocation()
 	if wrapper == "" {
 		fmt.Println("rm: 未找到")
 		return
@@ -202,6 +211,3 @@ func cmdStatusInstall() {
 	}
 	fmt.Printf("rm 未劫持（%s 是原样）\n", wrapper)
 }
-
-var _ = exec.Command // 保留 import
-var _ = filepath.Join
