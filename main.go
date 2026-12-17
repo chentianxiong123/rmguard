@@ -167,7 +167,7 @@ func cmdRm(args []string) {
 }
 
 func usage() {
-	fmt.Print(`rmguard — 防 rm 误删 · 同分区回收站
+	fmt.Print(`rmguard — 防 rm 误删 · 同分区回收站 · 永不自动销毁数据
 
 用法:
   rmguard put <path...> [--cross] [--mode per-partition|unified] [--trash-dir <dir>]
@@ -176,11 +176,12 @@ func usage() {
   rmguard install                   劫持 rm(改名备份原 rm + 装薄壳包装)
   rmguard uninstall                 卸载并还原原 rm(逐字节)
   rmguard list                      列出回收站条目(按删除时间排序)
-  rmguard restore <名字>            还原
+  rmguard restore <名字>            还原(目标已存在拒绝覆盖)
   rmguard purge [--age N]           真删(默认全部; --age N 只删 N 天前)
   rmguard status                    显示状态与占用(含包装被覆盖检测)
+  rmguard stats                     统计(总数/大小/按删除日期)
+  rmguard switch per-partition|unified  切换模式并迁移回收位置
   rmguard config [key=value...]     查看/设置配置(策略由配置文件决定, 非参数)
-  rmguard switch per-partition|unified  切换模式并同步回收位置
 
 配置(默认 ~/.config/rmguard/config):
   mode=per-partition   per-partition=分区桶 | unified=统一桶
@@ -188,6 +189,8 @@ func usage() {
   cross=false          是否允许跨分区(默认拒绝)
   policy=move          包装策略: move=移到桶 | passthrough=真删透传 | centralized=中心化跨区
   protected=/bin,/usr,/etc,...  受保护路径(精确匹配, 禁止删除; 含根/挂载点)
+  auto-purge-age=0     自动清理: 条目超 N 天真删(0=关, 默认手动)
+  auto-purge-size=0    自动清理: 回收站超字节数从最旧清(0=关; 可写 10G/100M)
 
 说明:
   - 原 rm 只改名备份为 <rm>.real, 永不删除, 随时可还原。
