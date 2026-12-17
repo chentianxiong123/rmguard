@@ -207,5 +207,5 @@ func usage() {
 // fatal 打印错误并退出 1。测试可覆盖它来捕获错误而不退出进程。
 var fatal = func(v any) {
 	fmt.Fprintln(os.Stderr, "错误:", v)
-	os.Exit(1)
+	exit(1)
 }

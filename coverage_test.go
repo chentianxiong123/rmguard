@@ -3,10 +3,12 @@ package main
 // coverage_test.go — 补齐剩余分支，冲向高覆盖率。
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestMainEntry 用 exit/args 覆盖调用 main()。
@@ -242,21 +244,23 @@ func TestCmdSwitchEdges(t *testing.T) {
 	if got := captureFatal(t, func() { cmdSwitch("bogus") }); got == nil {
 		t.Fatal("非法模式应 fatal")
 	}
-	// 迁移目标定位失败（readMounts 返回错误）
-	oldFn := readMountsFn
-	readMountsFn = func() ([]mountInfo, error) { return nil, os.ErrInvalid }
-	defer func() { readMountsFn = oldFn }()
 	cfg, _ := loadConfig()
 	cfg.Mode = "unified"
 	cfg.TrashDir = filepath.Join(home, "uni")
+	cfg.Cross = true
 	saveConfig(cfg)
-	// 放一个文件再切（目标定位失败 → 报错但不崩）
+	// 先放一个文件（用真实 readMounts，确保有条目）
 	f := filepath.Join(home, "x")
 	os.WriteFile(f, []byte("12345"), 0o644)
-	cfg.Cross = true
-	put(f, cfg)
-	cmdSwitch("per-partition")
-	// 配置仍保留（切换失败不应写坏配置）——此处 readMountsFn 失败导致迁移失败，但模式已改
+	if err := put(f, cfg); err != nil {
+		t.Fatal("put 失败:", err)
+	}
+	// 再注入 readMounts 错误 → 切换时 targetTrashDir 失败
+	oldFn := readMountsFn
+	readMountsFn = func() ([]mountInfo, error) { return nil, os.ErrInvalid }
+	defer func() { readMountsFn = oldFn }()
+	cmdSwitch("per-partition") // targetTrashDir 失败 → 定位新回收目录失败
+	// 配置仍保留（切换失败不应写坏配置）
 }
 
 func TestCmdRmPassthrough(t *testing.T) {
@@ -639,3 +643,670 @@ func TestCmdConfigBadFormat(t *testing.T) {
 	cmdConfig([]string{"no-equals"}) // 无 = → 跳过
 	cmdConfig([]string{"="})         // kv[0]="" → 忽略
 }
+
+func TestMaybeAutoPurgeBadTime(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	cfg.AutoPurgeAge = 7
+	saveConfig(cfg)
+	d, _ := openDB()
+	// 坏时间 → 解析失败 → 不当作过期(不崩)
+	d.Exec("INSERT INTO trash(orig, trash_path, deleted_at, size) VALUES(?,?,?,?)", "/x", filepath.Join(home, ".rmguard-trash", "x"), "bad-time", 1)
+	maybeAutoPurge()
+	cfg.AutoPurgeAge = 0
+	saveConfig(cfg)
+}
+
+func TestPutArgsBadMode(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	f := filepath.Join(home, "bm")
+	os.WriteFile(f, []byte("x"), 0o644)
+	if got := captureFatal(t, func() { putArgs([]string{"--mode", "bogus", f}, cfg) }); got == nil {
+		t.Fatal("坏 mode 应 fatal")
+	}
+}
+
+func TestCmdSwitchStayedBranch(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	putTestFile(t, home, "st") // per-partition → home/.rmguard-trash
+	// 统一桶指向当前分区桶 → 切换时条目已在目标 → stayed
+	cfg.TrashDir = filepath.Join(home, ".rmguard-trash")
+	saveConfig(cfg)
+	cmdSwitch("unified")
+	if n, _ := loadAllEntries(); len(n) != 1 {
+		t.Fatal("stayed 不应移动条目")
+	}
+	// 恢复到默认桶配置, 避免影响后续
+	cfg.TrashDir = ""
+	saveConfig(cfg)
+}
+
+func TestPutMkdirFail(t *testing.T) {
+	home := setupEnv(t)
+	blocker := filepath.Join(home, "blk")
+	os.WriteFile(blocker, []byte("x"), 0o644)
+	cfg, _ := loadConfig()
+	cfg.Mode = "unified"
+	cfg.TrashDir = filepath.Join(blocker, "trash") // 父是文件 → MkdirAll 失败
+	f := filepath.Join(home, "mk")
+	os.WriteFile(f, []byte("x"), 0o644)
+	if err := put(f, cfg); err == nil {
+		t.Fatal("mkdir 应失败")
+	}
+}
+
+func TestCopyFileDstFail(t *testing.T) {
+	home := setupEnv(t)
+	src := filepath.Join(home, "cs")
+	os.WriteFile(src, []byte("x"), 0o644)
+	blocker := filepath.Join(home, "cblk")
+	os.WriteFile(blocker, []byte("x"), 0o644)
+	if err := copyFile(src, filepath.Join(blocker, "out")); err == nil {
+		t.Fatal("dst 打开应失败")
+	}
+}
+
+func TestCmdStatusLegacyIndex(t *testing.T) {
+	home := setupEnv(t)
+	os.MkdirAll(filepath.Join(home, ".rmguard-trash"), 0o700)
+	os.WriteFile(filepath.Join(home, ".rmguard-trash", ".rmguard-index.jsonl"), []byte("x"), 0o644)
+	cmdStatus() // 排除 .rmguard-index.jsonl
+}
+
+func TestMaybeAutoPurgeRecent(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	cfg.AutoPurgeAge = 7
+	saveConfig(cfg)
+	putTestFile(t, home, "recent")
+	maybeAutoPurge() // recent → not old → 保留
+	if n, _ := loadAllEntries(); len(n) != 1 {
+		t.Fatal("recent 不应清")
+	}
+	cfg.AutoPurgeAge = 0
+	saveConfig(cfg)
+}
+
+func TestCmdStatsDBFailed(t *testing.T) {
+	setupEnv(t)
+	db = nil
+	dbFailed = true
+	if got := captureFatal(t, func() { cmdStats() }); got == nil {
+		t.Fatal("dbFailed 应 fatal")
+	}
+	dbFailed = false
+}
+
+func TestCmdSwitchMoveFail(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	putTestFile(t, home, "mf") // → home/.rmguard-trash/mf (在 /)
+	// 统一桶放 /tmp(tmpfs) → 跨设备 rename → 移动失败分支
+	cfg.TrashDir = "/tmp/rmguard-switch-mf-unittest"
+	saveConfig(cfg)
+	cmdSwitch("unified") // 打印移动失败, 不崩
+	if _, err := os.Stat(filepath.Join(home, ".rmguard-trash", "mf")); err != nil {
+		t.Fatal("移动失败应保留原桶:", err)
+	}
+	cfg.TrashDir = ""
+	saveConfig(cfg)
+}
+
+func TestCmdSwitchDBFailed(t *testing.T) {
+	setupEnv(t)
+	db = nil
+	dbFailed = true
+	// cmdSwitch 忽略 collectAllEntries 错误(仅警告), 不应 fatal
+	if got := captureFatal(t, func() { cmdSwitch("unified") }); got != nil {
+		t.Fatalf("dbFailed 不应 fatal, got %v", got)
+	}
+	dbFailed = false
+}
+
+func TestCmdPurgeRemoveFail(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root 不受权限限制, 跳过")
+	}
+	home := setupEnv(t)
+	ro := filepath.Join(home, ".rmguard-trash", "ro")
+	os.MkdirAll(ro, 0o755)
+	os.WriteFile(filepath.Join(ro, "f"), []byte("x"), 0o644)
+	os.Chmod(ro, 0o555) // 只读子目录 → 无法删内部文件 → RemoveAll 失败
+	defer os.Chmod(ro, 0o755)
+	d, _ := openDB()
+	d.Exec("INSERT INTO trash(orig, trash_path, deleted_at, size) VALUES(?,?,?,?)",
+		"/x", ro, time.Now().Format(time.RFC3339), 1)
+	if code := cmdPurge(0); code != 1 {
+		t.Fatalf("真删失败应返回1, got %d", code)
+	}
+}
+
+func TestCmdRestoreCrossDeviceFail(t *testing.T) {
+	home := setupEnv(t)
+	tmpTrash := filepath.Join("/tmp", "rmguard-restore-unittest", "x")
+	os.MkdirAll(filepath.Dir(tmpTrash), 0o755)
+	os.WriteFile(tmpTrash, []byte("x"), 0o644)
+	orig := filepath.Join(home, "restore-target", "x")
+	os.MkdirAll(filepath.Dir(orig), 0o755)
+	d, _ := openDB()
+	d.Exec("INSERT INTO trash(orig, trash_path, deleted_at, size) VALUES(?,?,?,?)",
+		orig, tmpTrash, time.Now().Format(time.RFC3339), 1)
+	// trash 在 /tmp(tmpfs), orig 在 / → 跨设备 rename EXDEV → 通用失败分支
+	if code := cmdRestore("x"); code != 1 {
+		t.Fatalf("跨设备还原失败应返回1, got %d", code)
+	}
+	os.RemoveAll("/tmp/rmguard-restore-unittest")
+}
+
+func TestCopyFileDirSrc(t *testing.T) {
+	home := setupEnv(t)
+	dir := filepath.Join(home, "srcdir")
+	os.MkdirAll(dir, 0o755)
+	if err := copyFile(dir, filepath.Join(home, "out")); err == nil {
+		t.Fatal("目录源应报错")
+	}
+}
+
+func TestCopyDeleteOpenFail(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root 不受权限限制, 跳过")
+	}
+	home := setupEnv(t)
+	src := filepath.Join(home, "noread")
+	os.WriteFile(src, []byte("x"), 0o000)
+	if err := copyDelete(src, filepath.Join(home, "noread-dst")); err == nil {
+		t.Fatal("不可读源应报错")
+	}
+}
+
+func TestRunEmptyArgs(t *testing.T) {
+	setupEnv(t)
+	if code := run(nil); code != 1 {
+		t.Fatalf("空参应返回1, got %d", code)
+	}
+}
+
+func TestRunPurgeAgeNoValue(t *testing.T) {
+	setupEnv(t)
+	if code := run([]string{"purge", "--age"}); code != 0 {
+		t.Fatalf("--age 无值应返回0, got %d", code)
+	}
+}
+
+func TestPutArgsFlagOnly(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	if got := captureFatal(t, func() { putArgs([]string{"--cross"}, cfg) }); got == nil {
+		t.Fatal("仅 --cross 无路径应 fatal")
+	}
+	if got := captureFatal(t, func() { putArgs([]string{"--mode"}, cfg) }); got == nil {
+		t.Fatal("--mode 无值应 fatal")
+	}
+	_ = home
+}
+
+func TestCmdSwitchMigrateSuffix(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	putTestFile(t, home, "ms") // → home/.rmguard-trash/ms
+	// 目标桶已存在同名 ms → 用 .migrate 后缀
+	os.MkdirAll(filepath.Join(home, "uni"), 0o700)
+	os.WriteFile(filepath.Join(home, "uni", "ms"), []byte("z"), 0o644)
+	cfg.TrashDir = filepath.Join(home, "uni")
+	saveConfig(cfg)
+	cmdSwitch("unified")
+	if _, err := os.Stat(filepath.Join(home, "uni", "ms.migrate")); err != nil {
+		t.Fatal("应迁移为 .migrate:", err)
+	}
+	cfg.TrashDir = ""
+	saveConfig(cfg)
+}
+
+func TestCmdPurgeBadTimeAge(t *testing.T) {
+	home := setupEnv(t)
+	d, _ := openDB()
+	trash := filepath.Join(home, ".rmguard-trash", "bt")
+	os.MkdirAll(filepath.Dir(trash), 0o700)
+	os.WriteFile(trash, []byte("x"), 0o644)
+	d.Exec("INSERT INTO trash(orig, trash_path, deleted_at, size) VALUES(?,?,?,?)", "/x", trash, "bad-time", 1)
+	// age 清理遇到坏时间 → 解析失败 → 不跳过(继续删)
+	if code := cmdPurge(7); code != 0 {
+		t.Fatalf("坏时间 age 应可删, got %d", code)
+	}
+}
+
+func TestPutNonexistent(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	if err := put(filepath.Join(home, "nope"), cfg); err == nil {
+		t.Fatal("不存在应报错")
+	}
+}
+
+func TestCopyDeleteSymlinkExists(t *testing.T) {
+	home := setupEnv(t)
+	link := filepath.Join(home, "l")
+	os.Symlink("/t", link)
+	dst := filepath.Join(home, "l2")
+	os.WriteFile(dst, []byte("x"), 0o644)
+	if err := copyDelete(link, dst); err == nil {
+		t.Fatal("目标已存在应报错")
+	}
+}
+
+func TestCopyDeleteDstFail(t *testing.T) {
+	home := setupEnv(t)
+	src := filepath.Join(home, "s")
+	os.WriteFile(src, []byte("x"), 0o644)
+	blk := filepath.Join(home, "blk2")
+	os.WriteFile(blk, []byte("x"), 0o644)
+	if err := copyDelete(src, filepath.Join(blk, "out")); err == nil {
+		t.Fatal("目标打开应失败")
+	}
+}
+
+func TestCmdInstallNoRm(t *testing.T) {
+	setupEnv(t)
+	oldPaths := rmPaths
+	rmPaths = nil
+	defer func() { rmPaths = oldPaths }()
+	if got := captureFatal(t, func() { cmdInstall() }); got == nil {
+		t.Fatal("无 rm 应 fatal")
+	}
+}
+
+func TestCmdInstallCopyFail(t *testing.T) {
+	home := setupEnv(t)
+	fakeRm, restore := withFakeRm(t)
+	defer restore()
+	defer os.Remove(fakeRm + ".real")
+	blk := filepath.Join(home, "blk3")
+	os.WriteFile(blk, []byte("x"), 0o644)
+	oldBin := installBinDir
+	installBinDir = filepath.Join(blk, "bin") // 父是文件 → copyFile 失败
+	defer func() { installBinDir = oldBin }()
+	if got := captureFatal(t, func() { cmdInstall() }); got == nil {
+		t.Fatal("copy 失败应 fatal")
+	}
+}
+
+func TestCmdUninstallNoRm(t *testing.T) {
+	setupEnv(t)
+	oldPaths := rmPaths
+	rmPaths = nil
+	defer func() { rmPaths = oldPaths }()
+	if got := captureFatal(t, func() { cmdUninstall() }); got == nil {
+		t.Fatal("无 rm 应 fatal")
+	}
+}
+
+func TestCmdPurgeDBFailed(t *testing.T) {
+	setupEnv(t)
+	db = nil
+	dbFailed = true
+	if got := captureFatal(t, func() { cmdPurge(0) }); got == nil {
+		t.Fatal("dbFailed 应 fatal")
+	}
+	dbFailed = false
+}
+
+func TestCmdPurgeRecentSkip(t *testing.T) {
+	home := setupEnv(t)
+	putTestFile(t, home, "recent2")
+	// 近期条目 + age 清理 → 跳过(不删)
+	if code := cmdPurge(7); code != 0 {
+		t.Fatalf("recent 应跳过, got %d", code)
+	}
+	if n, _ := loadAllEntries(); len(n) != 1 {
+		t.Fatal("recent 不应被删")
+	}
+}
+
+func TestRunInstallUninstall(t *testing.T) {
+	fakeRm, restore := withFakeRm(t)
+	defer restore()
+	defer os.Remove(fakeRm + ".real")
+	if code := run([]string{"install"}); code != 0 {
+		t.Fatal("run install:", code)
+	}
+	if code := run([]string{"uninstall"}); code != 0 {
+		t.Fatal("run uninstall:", code)
+	}
+}
+
+func TestPutArgsFail(t *testing.T) {
+	home := setupEnv(t)
+	cfg, _ := loadConfig()
+	// /bin 受保护 → put 失败 → fail++ → 返回1
+	if code := putArgs([]string{"/bin"}, cfg); code != 1 {
+		t.Fatalf("受保护应返回1, got %d", code)
+	}
+	_ = home
+}
+
+func TestMaybeAutoPurgeDBFailed(t *testing.T) {
+	setupEnv(t)
+	cfg, _ := loadConfig()
+	cfg.AutoPurgeAge = 7
+	saveConfig(cfg)
+	db = nil
+	dbFailed = true
+	maybeAutoPurge() // loadAllEntries 失败 → 返回, 不崩
+	dbFailed = false
+	cfg.AutoPurgeAge = 0
+	saveConfig(cfg)
+}
+
+func TestCmdRestoreNoMatchWithEntry(t *testing.T) {
+	home := setupEnv(t)
+	putTestFile(t, home, "has")
+	cmdRestore("nomatch") // 有条目不匹配 → 跳过
+}
+
+func TestCmdRestoreDBFailed(t *testing.T) {
+	setupEnv(t)
+	db = nil
+	dbFailed = true
+	if got := captureFatal(t, func() { cmdRestore("x") }); got == nil {
+		t.Fatal("dbFailed 应 fatal")
+	}
+	dbFailed = false
+}
+
+func TestDefaultFatal(t *testing.T) {
+	oldExit := exit
+	var code int
+	exit = func(c int) { code = c; panic("exit-called") }
+	defer func() { exit = oldExit }()
+	defer func() {
+		if r := recover(); r != "exit-called" {
+			t.Fatalf("unexpected panic: %v", r)
+		}
+	}()
+	fatal("boom") // fatal 默认体(未被覆盖) → exit(1)
+	if code != 1 {
+		t.Fatalf("fatal 退出码 = %d", code)
+	}
+}
+
+func TestCmdInstallRenameFail(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root 不受权限限制, 跳过")
+	}
+	home := setupEnv(t)
+	binDir := filepath.Join(home, "bin")
+	os.MkdirAll(binDir, 0o755)
+	fakeRm := filepath.Join(binDir, "rm")
+	os.WriteFile(fakeRm, []byte("#!/bin/sh\necho fake-rm\n"), 0o755)
+	os.Chmod(binDir, 0o555) // 只读目录 → rename 失败
+	defer os.Chmod(binDir, 0o755)
+	oldPaths, oldBin := rmPaths, installBinDir
+	rmPaths = []string{fakeRm}
+	installBinDir = filepath.Join(home, "usr-local-bin")
+	defer func() { rmPaths, installBinDir = oldPaths, oldBin }()
+	if got := captureFatal(t, func() { cmdInstall() }); got == nil {
+		t.Fatal("rename 失败应 fatal")
+	}
+}
+
+func TestPutReadMountsError(t *testing.T) {
+	home := setupEnv(t)
+	oldFn := readMountsFn
+	readMountsFn = func() ([]mountInfo, error) { return nil, os.ErrInvalid }
+	defer func() { readMountsFn = oldFn }()
+	cfg, _ := loadConfig()
+	f := filepath.Join(home, "x")
+	os.WriteFile(f, []byte("x"), 0o644)
+	if err := put(f, cfg); err == nil {
+		t.Fatal("readMounts 错误应传播")
+	}
+}
+
+func TestPutNoMount(t *testing.T) {
+	home := setupEnv(t)
+	oldFn := readMountsFn
+	readMountsFn = func() ([]mountInfo, error) { return nil, nil }
+	defer func() { readMountsFn = oldFn }()
+	cfg, _ := loadConfig()
+	f := filepath.Join(home, "x")
+	os.WriteFile(f, []byte("x"), 0o644)
+	if err := put(f, cfg); err == nil {
+		t.Fatal("无挂载应报错")
+	}
+}
+
+func TestPutCopyDeleteUnreadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root 不受权限限制, 跳过")
+	}
+	home := setupEnv(t)
+	other := filepath.Join(home, "other-device")
+	oldFn := readMountsFn
+	readMountsFn = func() ([]mountInfo, error) {
+		return []mountInfo{
+			{mountPoint: "/", device: "8:1"},
+			{mountPoint: other, device: "8:99"},
+		}, nil
+	}
+	defer func() { readMountsFn = oldFn }()
+	f := filepath.Join(home, "x")
+	os.WriteFile(f, []byte("x"), 0o000)
+	cfg, _ := loadConfig()
+	cfg.Mode = "unified"
+	cfg.TrashDir = filepath.Join(other, "trash")
+	cfg.Cross = true
+	if err := put(f, cfg); err == nil {
+		t.Fatal("copyDelete 源不可读应报错")
+	}
+}
+
+func TestCmdUninstallRemoveFail(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root 不受权限限制, 跳过")
+	}
+	fakeRm, restore := withFakeRm(t)
+	defer restore()
+	defer os.Remove(fakeRm + ".real")
+	cmdInstall()
+	binDir := filepath.Dir(fakeRm)
+	os.Chmod(binDir, 0o555) // 只读 → 删包装失败
+	defer os.Chmod(binDir, 0o755)
+	if got := captureFatal(t, func() { cmdUninstall() }); got == nil {
+		t.Fatal("remove 失败应 fatal")
+	}
+}
+
+func TestPutRenameFail(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root 不受权限限制, 跳过")
+	}
+	home := setupEnv(t)
+	ro := filepath.Join(home, "ro")
+	os.MkdirAll(ro, 0o755)
+	f := filepath.Join(ro, "x")
+	os.WriteFile(f, []byte("x"), 0o644)
+	os.Chmod(ro, 0o555) // 只读父目录 → rename 失败
+	defer os.Chmod(ro, 0o755)
+	cfg, _ := loadConfig()
+	if err := put(f, cfg); err == nil {
+		t.Fatal("rename 失败应报错")
+	}
+}
+
+func TestConfigPathUserError(t *testing.T) {
+	setupEnv(t)
+	old := userConfigDirFn
+	userConfigDirFn = func() (string, error) { return "", os.ErrInvalid }
+	defer func() { userConfigDirFn = old }()
+	// userConfigDir 错误 → 回退到 ~/.config
+	p, _ := configPath()
+	if p == "" {
+		t.Fatal("回退路径不应为空")
+	}
+}
+
+func TestOpenDBSqlOpenError(t *testing.T) {
+	setupEnv(t)
+	old := sqlOpenFn
+	sqlOpenFn = func(driver, dsn string) (*sql.DB, error) { return nil, os.ErrInvalid }
+	defer func() { sqlOpenFn = old }()
+	if _, err := openDB(); err == nil {
+		t.Fatal("sql.Open 应报错")
+	}
+	dbFailed = false
+}
+
+func TestLoadAllEntriesClosedDB(t *testing.T) {
+	setupEnv(t)
+	d, _ := openDB()
+	d.Close() // 关闭后查询报错
+	if n, err := loadAllEntries(); err == nil || n != nil {
+		t.Fatalf("关闭后应报错, n=%v err=%v", n, err)
+	}
+}
+
+func TestCmdInstallExecutableError(t *testing.T) {
+	fakeRm, restore := withFakeRm(t)
+	defer restore()
+	defer os.Remove(fakeRm + ".real")
+	old := executableFn
+	executableFn = func() (string, error) { return "", os.ErrInvalid }
+	defer func() { executableFn = old }()
+	if got := captureFatal(t, func() { cmdInstall() }); got == nil {
+		t.Fatal("Executable 失败应 fatal")
+	}
+}
+
+func TestOpenDBCreateError(t *testing.T) {
+	setupEnv(t)
+	dir := dataDir()
+	os.MkdirAll(dir, 0o700)
+	os.MkdirAll(filepath.Join(dir, "trash.db"), 0o755) // trash.db 是目录 → CREATE TABLE 失败
+	if _, err := openDB(); err == nil {
+		t.Fatal("CREATE TABLE 应报错")
+	}
+	dbFailed = false
+}
+
+func TestLoadAllEntriesScanError(t *testing.T) {
+	setupEnv(t)
+	d, _ := openDB()
+	// size 列塞文本 → 扫描进 int64 失败
+	d.Exec("INSERT INTO trash(orig, trash_path, deleted_at, size) VALUES(?,?,?,?)",
+		"/x", "/y", "2020-01-01T00:00:00Z", "notanint")
+	if n, err := loadAllEntries(); err == nil || n != nil {
+		t.Fatalf("scan 应报错, n=%v err=%v", n, err)
+	}
+}
+
+func TestReadMountsError(t *testing.T) {
+	old := mountInfoPath
+	mountInfoPath = "/nonexistent/mountinfo"
+	defer func() { mountInfoPath = old }()
+	if _, err := readMounts(); err == nil {
+		t.Fatal("读取失败应报错")
+	}
+}
+
+func TestReadMountsShortLine(t *testing.T) {
+	home := setupEnv(t)
+	f := filepath.Join(home, "mountinfo")
+	os.WriteFile(f, []byte("a b c\n"), 0o644) // < 5 字段 → 跳过
+	old := mountInfoPath
+	mountInfoPath = f
+	defer func() { mountInfoPath = old }()
+	mounts, err := readMounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mounts) != 0 {
+		t.Fatalf("短行应跳过, got %v", mounts)
+	}
+}
+
+func TestConfigPathFullError(t *testing.T) {
+	setupEnv(t)
+	oldC, oldH := userConfigDirFn, userHomeDirFn
+	userConfigDirFn = func() (string, error) { return "", os.ErrInvalid }
+	userHomeDirFn = func() (string, error) { return "", os.ErrInvalid }
+	defer func() { userConfigDirFn, userHomeDirFn = oldC, oldH }()
+	if _, err := configPath(); err == nil {
+		t.Fatal("configPath 应报错")
+	}
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("loadConfig 应报错")
+	}
+	if err := saveConfig(defaultConfig()); err == nil {
+		t.Fatal("saveConfig 应报错")
+	}
+}
+
+func TestCmdConfigSaveError(t *testing.T) {
+	setupEnv(t)
+	oldC, oldH := userConfigDirFn, userHomeDirFn
+	userConfigDirFn = func() (string, error) { return "", os.ErrInvalid }
+	userHomeDirFn = func() (string, error) { return "", os.ErrInvalid }
+	defer func() { userConfigDirFn, userHomeDirFn = oldC, oldH }()
+	if got := captureFatal(t, func() { cmdConfig([]string{"mode=unified"}) }); got == nil {
+		t.Fatal("saveConfig 失败应 fatal")
+	}
+}
+
+func TestCmdInstallWriteFail(t *testing.T) {
+	home := setupEnv(t)
+	fakeRm, restore := withFakeRm(t)
+	defer restore()
+	old := writeFileFn
+	writeFileFn = func(name string, data []byte, perm os.FileMode) error { return os.ErrPermission }
+	defer func() { writeFileFn = old }()
+	// 写包装失败 → 回滚(restore .real) → fatal
+	if got := captureFatal(t, func() { cmdInstall() }); got == nil {
+		t.Fatal("写包装失败应 fatal")
+	}
+	if _, err := os.Stat(fakeRm + ".real"); err == nil {
+		t.Fatal("回滚后不应有 .real")
+	}
+	_ = home
+}
+
+func TestCopyDeleteReadlinkError(t *testing.T) {
+	home := setupEnv(t)
+	link := filepath.Join(home, "l")
+	os.Symlink("/t", link)
+	old := readlinkFn
+	readlinkFn = func(string) (string, error) { return "", os.ErrInvalid }
+	defer func() { readlinkFn = old }()
+	if err := copyDelete(link, filepath.Join(home, "dst")); err == nil {
+		t.Fatal("Readlink 失败应报错")
+	}
+}
+
+func TestCopyDeleteIoCopyError(t *testing.T) {
+	home := setupEnv(t)
+	src := filepath.Join(home, "s")
+	os.WriteFile(src, []byte("x"), 0o644)
+	old := ioCopyFn
+	ioCopyFn = func(dst *os.File, src *os.File) (int64, error) { return 0, os.ErrInvalid }
+	defer func() { ioCopyFn = old }()
+	if err := copyDelete(src, filepath.Join(home, "dst2")); err == nil {
+		t.Fatal("ioCopy 失败应报错")
+	}
+}
+
+func TestCmdUninstallRenameFail(t *testing.T) {
+	_, restore := withFakeRm(t)
+	defer restore()
+	cmdInstall()
+	old := renameFn
+	renameFn = func(a, b string) error { return os.ErrPermission }
+	defer func() { renameFn = old }()
+	if got := captureFatal(t, func() { cmdUninstall() }); got == nil {
+		t.Fatal("还原改名失败应 fatal")
+	}
+}
+
+// 注: 剩余 2 行(install.go copyFile in.Stat 失败 / copyDelete out.Close 失败)为
+// 防御性不可达分支——os.Open 成功后 Stat 必成功, 常规文件 Close 必成功,
+// 需引入 *os.File 抽象才能模拟, 得不偿失, 故不强行覆盖。

@@ -160,6 +160,12 @@ func put(path string, cfg Config) error {
 	return recordMove(path, dest)
 }
 
+// readlinkFn 是可注入的 os.Readlink（测试可模拟失败）。
+var readlinkFn = os.Readlink
+
+// ioCopyFn 是可注入的 ioCopy（测试可模拟拷贝失败）。
+var ioCopyFn = ioCopy
+
 // copyDelete 跨分区兜底：拷贝到目标再删源，并尽量保留元数据(权限/时间戳/符号链接)。
 func copyDelete(src, dst string) error {
 	info, err := os.Lstat(src)
@@ -168,7 +174,7 @@ func copyDelete(src, dst string) error {
 	}
 	// 符号链接：重建链接，不拷贝内容
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(src)
+		target, err := readlinkFn(src)
 		if err != nil {
 			return err
 		}
@@ -190,7 +196,7 @@ func copyDelete(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := ioCopy(out, in); err != nil {
+	if _, err := ioCopyFn(out, in); err != nil {
 		out.Close()
 		return err
 	}

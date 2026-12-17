@@ -28,6 +28,9 @@ func dataDir() string {
 	return filepath.Join(home, ".local", "share", "rmguard")
 }
 
+// sqlOpenFn 是可注入的 sql.Open（测试可模拟打开失败）。
+var sqlOpenFn = sql.Open
+
 // openDB 打开/初始化数据库。
 func openDB() (*sql.DB, error) {
 	if db != nil {
@@ -42,7 +45,7 @@ func openDB() (*sql.DB, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, "trash.db")
-	d, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	d, err := sqlOpenFn("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		dbFailed = true
 		return nil, err

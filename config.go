@@ -31,11 +31,20 @@ func defaultConfig() Config {
 	}
 }
 
+// userConfigDirFn 是可注入的 os.UserConfigDir（测试可模拟错误）。
+var userConfigDirFn = os.UserConfigDir
+
+// userHomeDirFn 是可注入的 os.UserHomeDir（测试可模拟错误）。
+var userHomeDirFn = os.UserHomeDir
+
 // configPath 返回配置文件路径。
 func configPath() (string, error) {
-	xdg, err := os.UserConfigDir()
+	xdg, err := userConfigDirFn()
 	if err != nil || xdg == "" {
-		home, _ := os.UserHomeDir()
+		home, herr := userHomeDirFn()
+		if herr != nil {
+			return "", herr
+		}
 		xdg = filepath.Join(home, ".config")
 	}
 	return filepath.Join(xdg, "rmguard", "config"), nil

@@ -10,9 +10,12 @@ import (
 	"strings"
 )
 
+// mountInfoPath 是可注入的 mountinfo 路径（测试可模拟读/解析错误）。
+var mountInfoPath = "/proc/self/mountinfo"
+
 // readMounts 解析 /proc/self/mountinfo。
 func readMounts() ([]mountInfo, error) {
-	data, err := os.ReadFile("/proc/self/mountinfo")
+	data, err := os.ReadFile(mountInfoPath)
 	if err != nil {
 		return nil, err
 	}

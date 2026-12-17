@@ -71,6 +71,12 @@ func realRmArgv(real string, args []string) []string {
 	return append([]string{real}, args...)
 }
 
+// executableFn 是可注入的 os.Executable（测试可模拟错误）。
+var executableFn = os.Executable
+
+// writeFileFn 是可注入的 os.WriteFile（测试可模拟写包装失败）。
+var writeFileFn = os.WriteFile
+
 // syscallExec 是可覆盖的 syscall.Exec（测试可捕获 argv 而不替换进程）。
 var syscallExec = syscall.Exec
 
@@ -115,7 +121,7 @@ func cmdInstall() {
 	fmt.Printf("✓ 已改名备份: %s -> %s (原 rm 完好)\n", rmPath, realPath)
 
 	// 2) 复制自身到固定位置
-	self, err := os.Executable()
+	self, err := executableFn()
 	if err != nil {
 		fatal(err)
 	}
@@ -128,7 +134,7 @@ func cmdInstall() {
 
 	// 3) 写包装（薄壳）
 	script := strings.ReplaceAll(wrapperScript, "%RMGUARD%", rmGuardBinPath())
-	if err := os.WriteFile(rmPath, []byte(script), 0o755); err != nil {
+	if err := writeFileFn(rmPath, []byte(script), 0o755); err != nil {
 		// 回滚
 		os.Rename(realPath, rmPath)
 		fatal(fmt.Errorf("写包装失败(已回滚): %w", err))
@@ -137,6 +143,9 @@ func cmdInstall() {
 	fmt.Printf("  策略(配置文件 policy): move=移到桶 | passthrough=真删透传 | centralized=中心化跨区\n")
 	fmt.Printf("  卸载还原: rmguard uninstall\n")
 }
+
+// renameFn 是可注入的 os.Rename（测试可模拟还原改名失败）。
+var renameFn = os.Rename
 
 // cmdUninstall 卸载并还原原 rm（逐字节）。
 func cmdUninstall() {
@@ -158,7 +167,7 @@ func cmdUninstall() {
 		fatal(err)
 	}
 	// 2) 改名还原
-	if err := os.Rename(realPath, rmPath); err != nil {
+	if err := renameFn(realPath, rmPath); err != nil {
 		fatal(fmt.Errorf("还原失败: %w", err))
 	}
 	fmt.Printf("✓ 已还原 %s (原 rm 逐字节回来)\n", rmPath)
