@@ -48,9 +48,9 @@ func TestIsProtected(t *testing.T) {
 		want bool
 	}{
 		{"/", true},
-		{"/bin", true},     // Protected 列表
-		{"/usr", true},     // Protected 列表
-		{"/mnt/shared", true},  // 挂载点本身
+		{"/bin", true},             // Protected 列表
+		{"/usr", true},             // Protected 列表
+		{"/mnt/shared", true},      // 挂载点本身
 		{"/mnt/shared/foo", false}, // 挂载点子路径(可回收)
 		{"/home/a1/file", false},   // 正常文件
 		{"/etc/passwd", false},     // /etc 子路径可回收(只保护 /etc 本身)

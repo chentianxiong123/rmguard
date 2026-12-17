@@ -123,14 +123,14 @@ func TestMaybeAutoPurgeSize(t *testing.T) {
 
 func TestParseSize(t *testing.T) {
 	cases := map[string]int64{
-		"":      0,
-		"0":     0,
-		"10G":   10 << 30,
-		"100M":  100 << 20,
-		"512K":  512 << 10,
-		"1024":  1024,
-		"abc":   0,
-		"10x":   0,
+		"":     0,
+		"0":    0,
+		"10G":  10 << 30,
+		"100M": 100 << 20,
+		"512K": 512 << 10,
+		"1024": 1024,
+		"abc":  0,
+		"10x":  0,
 	}
 	for s, want := range cases {
 		if got := parseSize(s); got != want {
