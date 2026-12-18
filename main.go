@@ -14,6 +14,11 @@ import (
 var exit = os.Exit
 
 func main() {
+	// PowerShell 一步到位 hook：rmguard.exe 被当 pwsh.exe/powershell.exe 调用
+	//（原位替换后 argv[0] 基名为 pwsh.exe）→ 注入 Remove-Item 覆写后转发真 pwsh.exe(.real)。
+	if isPwshInvocation() {
+		exit(cmdPwsh(os.Args[1:]))
+	}
 	exit(run(os.Args[1:]))
 }
 

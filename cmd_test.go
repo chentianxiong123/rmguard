@@ -220,3 +220,36 @@ func TestCmdConfigRefuse(t *testing.T) {
 		t.Fatalf("cmdConfig policy=refuse 应生效, got %q", got.Policy)
 	}
 }
+
+// TestParsePwshArgs 覆盖 pwsh 参数解析（-Command/-File/-EncodedCommand 提取，其余保留）。
+func TestParsePwshArgs(t *testing.T) {
+	// 典型 DSH 调用：pwsh -NoLogo -NoProfile -NonInteractive -Command <cmd>
+	cmd, file, enc, keep := parsePwshArgs([]string{
+		"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Remove-Item x",
+	})
+	if cmd != "Remove-Item x" || file != "" || enc != "" {
+		t.Fatalf("解析错误: cmd=%q file=%q enc=%q", cmd, file, enc)
+	}
+	if len(keep) != 3 || keep[0] != "-NoLogo" || keep[1] != "-NoProfile" || keep[2] != "-NonInteractive" {
+		t.Fatalf("keep 应保留 -NoLogo/-NoProfile/-NonInteractive: %v", keep)
+	}
+	// -File
+	_, file, _, _ = parsePwshArgs([]string{"-File", "C:\\a.ps1"})
+	if file != "C:\\a.ps1" {
+		t.Fatalf("-File 解析错误: %q", file)
+	}
+	// -EncodedCommand
+	_, _, enc, _ = parsePwshArgs([]string{"-EncodedCommand", "AAAA"})
+	if enc != "AAAA" {
+		t.Fatalf("-EncodedCommand 解析错误: %q", enc)
+	}
+}
+
+// TestEncodedCommandRoundTrip -EncodedCommand UTF-16LE 编解码往返。
+func TestEncodedCommandRoundTrip(t *testing.T) {
+	orig := "Remove-Item C:\\x -Force"
+	enc := encodeBase64(orig)
+	if dec := decodeBase64(enc); dec != orig {
+		t.Fatalf("往返不一致: got %q want %q", dec, orig)
+	}
+}

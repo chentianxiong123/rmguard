@@ -171,8 +171,8 @@ func installTargetPowerShell() error {
 		return fmt.Errorf("写 PowerShell profile 失败: %w", err)
 	}
 	fmt.Printf("✓ powershell: Remove-Item 覆写 -> %s\n", p)
-	fmt.Printf("  新 PowerShell 会话生效（-NoProfile 的调用需 rmguard 包装 powershell.exe 才兜底）\n")
-	return nil
+	fmt.Printf("  新 PowerShell 会话生效（$PROFILE 覆写对 -NoProfile 无效，靠下方一步到位 hook）\n")
+	return installPwshHook()
 }
 
 func uninstallTargetPowerShell() error {
@@ -189,6 +189,9 @@ func uninstallTargetPowerShell() error {
 		return err
 	}
 	fmt.Printf("✓ powershell: 已移除 Remove-Item 覆写\n")
+	if err := uninstallPwshHook(); err != nil {
+		return err
+	}
 	removeRmGuardExe()
 	return nil
 }
@@ -212,11 +215,17 @@ func removePSHook(s string) string {
 
 func statusPowerShell() {
 	p := psProfilePath()
+	profileOK := false
 	if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), psHookStart) {
-		fmt.Printf("powershell Remove-Item 已劫持 ✓ (%s)\n", p)
-		return
+		profileOK = true
 	}
-	fmt.Printf("powershell Remove-Item 未劫持（%s 无 hook）\n", p)
+	if profileOK {
+		fmt.Printf("powershell Remove-Item 已劫持 ✓ ($PROFILE)")
+	} else {
+		fmt.Printf("powershell Remove-Item 未劫持（$PROFILE 无 hook）")
+	}
+	fmt.Print(" + ")
+	statusPwshHook()
 }
 
 // ---- Python ----

@@ -100,7 +100,7 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 | 目标 | 机制 | 位置 |
 |---|---|---|
 | gitbash | `rm` 包装（PATH 首位）| `~/.local/bin/rm`（薄壳 `exec rmguard.exe rm "$@"`）|
-| powershell | 覆写 `Remove-Item`（rm/del 别名同函数）| `$PROFILE` 追加 hook 块 |
+| powershell | 覆写 `Remove-Item`（$PROFILE）+ **一步到位 hook**（替换 pwsh.exe 本体，拦 `-NoProfile`）| `$PROFILE` + `Program Files\PowerShell\7\pwsh.exe` |
 | python | `sitecustomize.py` 补丁 | `Lib\site-packages\sitecustomize.py` |
 
 - 三个 hook 都 funnel 到 `rmguard rm <paths>`（策略引擎：move=移桶 / passthrough=透传 / centralized）。
@@ -115,7 +115,11 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
   回收站 `~/.rmguard-trash`，跨卷由 rename EXDEV 兜底（不静默丢数据）。
 - PowerShell hook 必须显式声明 `-Force/-Recurse/-Confirm/-WhatIf`（`[CmdletBinding()]` 只自动带公共参数），
   否则用户 `Remove-Item x -Force` 报"找不到参数 Force"。
-- `-NoProfile` 会话（Gemini 等）不加载 $PROFILE → 缺口，需 rmguard 包装 powershell.exe 兜底（未做）。
+- **DSH（DeepSeek Harness）源码实测：pwsh 工具 = `pwshPath -NoLogo -NoProfile -NonInteractive -Command`**
+  （`dsh-pwsh-local/lib/index.js`，绝对路径优先：`Program Files\PowerShell\7\pwsh.exe` → PATH → 5.1）。
+  → `$PROFILE` 覆写对 DSH **无效**（`-NoProfile` 禁 profile + 绝对路径不查 PATH）。
+  → **一步到位 hook**：改名原体 `.real` + 原位放 rmguard 副本（argv[0]=pwsh.exe → 注入 hook → 转发 `.real`），
+  拦所有含 `-NoProfile` 的调用（实测 `pwsh -NoProfile` 拦截 ✅，卸载还原 ✅）。
 
 ### 验证结果（win11 实测，2026-12-18）
 
@@ -129,7 +133,8 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 - `rmguard uninstall`：hook 全移除，`which rm` 回 `/usr/bin/rm`，`Get-Command Remove-Item` 回 `Cmdlet`。
 - 全测试通过（单测/集成），Linux+Windows 交叉编译通过。
 
-### 剩余缺口
+### 剩余缺口 / 已知限制
 
-- [ ] `-NoProfile` 的 PowerShell 调用（Gemini 默认 `-NoProfile`）不走 $PROFILE → 需包装 powershell.exe。
+- [x] `-NoProfile` 的 PowerShell 调用：一步到位 hook（替换 pwsh.exe 本体）已拦（实测 ✅）。
 - [ ] Unix LD_PRELOAD 兜底（连 `python -S`/shell 子进程都拦）——仍待用户定。
+- [ ] uninstall 对「未装目标」报错（gitbash/python 非 rmguard 包装时提示"不是 rmguard 包装"）——幂等性可改进。
