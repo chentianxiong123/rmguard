@@ -118,3 +118,41 @@ func TestDataDir(t *testing.T) {
 		t.Fatalf("dataDir fallback = %q", got)
 	}
 }
+
+// TestFindMountWindowsPath 覆盖 Windows 单卷降级：盘符路径须匹配 "/" 挂载点（自检补测）。
+func TestFindMountWindowsPath(t *testing.T) {
+	m := fallbackMounts() // [{"/", same}]
+	if got := findMount(m, `C:\Users\a1\foo`); got == nil {
+		t.Fatal("findMount 应匹配 Windows 盘符路径")
+	}
+	if !sameDevice(m, `C:\Users\a1\foo`, `C:\Users\a1\bar`) {
+		t.Fatal("sameDevice 应 true (单卷)")
+	}
+	if !isDrivePath(`C:\Users\a1\foo`) {
+		t.Fatal("isDrivePath(C:\\...) 应 true")
+	}
+	if isDrivePath(`/Users/a1/foo`) || isDrivePath(`C`) || isDrivePath(``) {
+		t.Fatal("isDrivePath 对 Unix 路径/无冒号/空串应 false")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := trashDirFor(m, `C:\Users\a1\foo`); err != nil || d != filepath.Join(home, ".rmguard-trash") {
+		t.Fatalf("trashDirFor err=%v d=%q (期望 %q)", err, d, filepath.Join(home, ".rmguard-trash"))
+	}
+}
+
+// TestIsProtectedWindows 覆盖 Windows 系统目录保护（自检补测：默认 protected 含 C:\Windows 等）。
+func TestIsProtectedWindows(t *testing.T) {
+	cfg := Config{Protected: `C:\,C:\Windows,C:\Program Files,C:\Program Files (x86),C:\ProgramData`}
+	m := fallbackMounts()
+	for _, p := range []string{`C:\Windows`, `C:\Program Files`, `C:\ProgramData`} {
+		if !isProtected(p, m, cfg) {
+			t.Fatalf("%q 应受保护", p)
+		}
+	}
+	if isProtected(`C:\Users\a1\foo`, m, cfg) {
+		t.Fatal("C:\\Users\\a1\\foo 不应受保护")
+	}
+}

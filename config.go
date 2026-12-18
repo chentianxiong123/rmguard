@@ -20,14 +20,20 @@ type Config struct {
 	Protected     string // 受保护路径(逗号分隔), 禁止删除; 空=默认列表
 	AutoPurgeAge  int    // 自动清理: 条目超过 N 天自动真删; 0=关闭(默认, 手动)
 	AutoPurgeSize int64  // 自动清理: 回收站总大小超过该字节数, 从最旧开始清; 0=关闭
+	Targets       string // 拦截目标(逗号分隔): gitbash|powershell|python; 空=平台默认
 }
 
 func defaultConfig() Config {
+	protected := "/,/bin,/usr,/etc,/lib,/lib64,/sbin,/boot,/proc,/sys,/dev,/run"
+	if isWindowsRuntime() {
+		// Windows: 保护系统目录入口（精确匹配，可还原到回收站仍不碰这些根）。
+		protected = `C:\,C:\Windows,C:\Program Files,C:\Program Files (x86),C:\ProgramData`
+	}
 	return Config{
 		Mode:      "per-partition",
 		Cross:     false,
 		Policy:    "move",
-		Protected: "/,/bin,/usr,/etc,/lib,/lib64,/sbin,/boot,/proc,/sys,/dev,/run",
+		Protected: protected,
 	}
 }
 
@@ -86,6 +92,8 @@ func loadConfig() (Config, error) {
 			cfg.AutoPurgeAge, _ = strconv.Atoi(val)
 		case "auto-purge-size":
 			cfg.AutoPurgeSize = parseSize(val)
+		case "targets":
+			cfg.Targets = val
 		}
 	}
 	if cfg.Mode != "per-partition" && cfg.Mode != "unified" {
@@ -107,8 +115,8 @@ func saveConfig(cfg Config) error {
 		return err
 	}
 	os.MkdirAll(filepath.Dir(p), 0o755)
-	content := fmt.Sprintf("mode=%s\ntrash-dir=%s\ncross=%v\npolicy=%s\nprotected=%s\nauto-purge-age=%d\nauto-purge-size=%d\n",
-		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.Protected, cfg.AutoPurgeAge, cfg.AutoPurgeSize)
+	content := fmt.Sprintf("mode=%s\ntrash-dir=%s\ncross=%v\npolicy=%s\nprotected=%s\nauto-purge-age=%d\nauto-purge-size=%d\ntargets=%s\n",
+		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.Protected, cfg.AutoPurgeAge, cfg.AutoPurgeSize, cfg.Targets)
 	return os.WriteFile(p, []byte(content), 0o644)
 }
 
@@ -149,6 +157,7 @@ func cmdConfig(args []string) {
 		fmt.Printf("protected=%s\n", cfg.Protected)
 		fmt.Printf("auto-purge-age=%d\n", cfg.AutoPurgeAge)
 		fmt.Printf("auto-purge-size=%d\n", cfg.AutoPurgeSize)
+		fmt.Printf("targets=%s\n", cfg.Targets)
 		return
 	}
 	for _, a := range args {
@@ -179,11 +188,13 @@ func cmdConfig(args []string) {
 			cfg.AutoPurgeAge, _ = strconv.Atoi(kv[1])
 		case "auto-purge-size":
 			cfg.AutoPurgeSize = parseSize(kv[1])
+		case "targets":
+			cfg.Targets = kv[1]
 		}
 	}
 	if err := saveConfig(cfg); err != nil {
 		fatal(err)
 	}
-	fmt.Printf("✓ 已保存配置: mode=%s trash-dir=%s cross=%v policy=%s auto-purge-age=%d auto-purge-size=%d\n",
-		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.AutoPurgeAge, cfg.AutoPurgeSize)
+	fmt.Printf("✓ 已保存配置: mode=%s trash-dir=%s cross=%v policy=%s auto-purge-age=%d auto-purge-size=%d targets=%s\n",
+		cfg.Mode, cfg.TrashDir, cfg.Cross, cfg.Policy, cfg.AutoPurgeAge, cfg.AutoPurgeSize, cfg.Targets)
 }

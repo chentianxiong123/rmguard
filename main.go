@@ -31,17 +31,21 @@ func run(args []string) int {
 	case "rm":
 		cmdRm(rest) // 包装入口(策略引擎)
 	case "install":
-		_, yes := stripYes(rest)
+		rest, yes := stripYes(rest)
+		targets, rest := stripTargets(rest) // stripTargets 返回 (targets, rest)
+		installTargetsOverride = targets
 		if !requireAgreed("install") {
 			return 1
 		}
-		if !confirm("安装将劫持系统 rm（改名备份为 rm.real，可还原）。继续?", yes) {
+		if !confirm("安装将劫持删除入口（可还原）。继续?", yes) {
 			return 1
 		}
 		cmdInstall()
 	case "uninstall":
-		_, yes := stripYes(rest)
-		if !confirm("卸载并还原原 rm（逐字节）。继续?", yes) {
+		rest, yes := stripYes(rest)
+		targets, _ := stripTargets(rest) // stripTargets 返回 (targets, rest)
+		installTargetsOverride = targets
+		if !confirm("卸载并还原删除入口。继续?", yes) {
 			return 1
 		}
 		cmdUninstall()
@@ -207,8 +211,10 @@ func usage() {
   rmguard put <path...> [--cross] [--mode per-partition|unified] [--trash-dir <dir>]
                                    移进回收站
   rmguard rm <path...>             包装 rm 入口(策略引擎, 由安装的包装调用)
-  rmguard install                   劫持 rm(改名备份原 rm + 装薄壳包装)
-  rmguard uninstall                 卸载并还原原 rm(逐字节)
+  rmguard install [--target ...]   劫持删除入口(可还原)
+                                   目标: rm(Unix) | gitbash,powershell,python(Windows)
+                                   默认: Unix=rm, Windows=gitbash,powershell,python
+  rmguard uninstall [--target ...] 卸载并还原删除入口
   rmguard list                      列出回收站条目(按删除时间排序)
   rmguard restore <名字>            还原(目标已存在拒绝覆盖)
   rmguard purge [--age N]           真删(默认全部; --age N 只删 N 天前)
@@ -230,6 +236,10 @@ func usage() {
   protected=/bin,/usr,/etc,...  受保护路径(精确匹配, 禁止删除; 含根/挂载点)
   auto-purge-age=0     自动清理: 条目超 N 天真删(0=关, 默认手动)
   auto-purge-size=0    自动清理: 回收站超字节数从最旧清(0=关; 可写 10G/100M)
+  targets=             拦截目标(逗号分隔, Windows): gitbash,powershell,python
+                       Windows 上 agent 命令工具: Git Bash rm / PowerShell Remove-Item;
+                       想拦 Python 删除 API(os.remove 等)加 python。
+                       空=平台默认(Windows=三个全装, Unix=rm)
 
 说明:
   - 原 rm 只改名备份为 <rm>.real, 永不删除, 随时可还原。

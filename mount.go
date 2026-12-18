@@ -50,7 +50,9 @@ func findMount(mounts []mountInfo, path string) *mountInfo {
 		mp := mounts[i].mountPoint
 		matched := false
 		if mp == "/" {
-			matched = strings.HasPrefix(path, "/")
+			// Unix 根/单卷降级: 匹配绝对路径; 也匹配 Windows 盘符路径(C:\...),
+			// 保证 Windows 单卷降级时所有路径都能落到同一设备。
+			matched = strings.HasPrefix(path, "/") || isDrivePath(path)
 		} else {
 			matched = path == mp || strings.HasPrefix(path, mp+"/")
 		}
@@ -62,6 +64,11 @@ func findMount(mounts []mountInfo, path string) *mountInfo {
 		return nil
 	}
 	return &mounts[best]
+}
+
+// isDrivePath 判断是否 Windows 盘符路径（如 C:\Users\... 或 C:/...）。
+func isDrivePath(p string) bool {
+	return len(p) >= 2 && p[1] == ':'
 }
 
 // sameDevice 判断两个路径是否在同一设备（同分区）。

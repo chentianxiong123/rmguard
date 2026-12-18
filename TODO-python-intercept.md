@@ -1,0 +1,133 @@
+# TODO: 制裁 Python 删除 API（防 agent 用 python 删文件）
+
+> 起因：agent 用 Python（`os.remove`/`shutil.rmtree` 等）删了文件，气炸。要求**制裁 Python 删除 API**，
+> 且 **agent 必须无感**（agent 不知道被拦了，也不能"自觉"配合——要默认全局生效，不是 opt-in wrapper）。
+
+## 目标
+
+让 agent 调 Python 删除 API 时：文件不真删 → 进 rmguard 回收站（用 rmguard **既有** `policy=move`，
+无感可还原）。**不依赖 agent/调度器用某个 wrapper**（已否决 opt-in）。
+
+> 注：曾有「refuse（拒绝删除）模式」的想法，但 rmguard **没有** `refuse` 这个策略概念
+> （policy 只有 move/passthrough/centralized）。**不造新概念**；如需「拒绝」行为，先问用户再引入。
+
+## 机制（已验证 demo）
+
+`sitecustomize.py` 是 Python 启动时自动加载的模块（site 模块导入），在用户代码前替换删除 API：
+
+```
+os.remove / os.unlink / os.rmdir / os.removedirs
+shutil.rmtree / pathlib.Path.unlink / pathlib.Path.rmdir
+os.truncate(0)  # 清空
+```
+
+替换函数统一 `_guard(path, api)`：**`os.rename` 到回收站**（原子，不 unlink）→ 调用 `rmguard put`（复用
+挂载/保护/DB/restore 全套），或 `refuse` 直接抛 `PermissionError`。
+
+**已用真实 python3 跑通**（/tmp/pydemo，两种模式）：
+- `trash`：`os.remove`/`shutil.rmtree`/`Path.unlink` 从 agent 视角"删"了（路径消失、不报错），
+  文件实际进 `trash/`，可还原。
+- `refuse`：`PermissionError`，文件纹丝不动。
+
+## 部署档位（二选一或都上）
+
+- **① 系统 site-packages**：`sitecustomize.py` 放进 `site.getsitepackages()`，**机器上每个 python3 自动加载**，
+  无需 wrapper/env。覆盖 99% agent python。
+- **② 全局 LD_PRELOAD**（可选，兜底）：写 C `so` 拦 `unlink/rmdir/rename`，`/etc/environment` 设
+  `LD_PRELOAD`——连 `python -S`、Node/Go/shell `rm -rf` 都拦，进程级无感。真·无感，但要写 C。
+
+## 无感硬约束（agent 视角必须跟没拦时一样）
+
+1. 删完路径消失（rename 原子）；返回 `None` 不报错。
+2. 异常语义保真：不存在→`FileNotFoundError`；删目录→`IsADirectoryError`；`rmdir` 非空→`ENOTEMPTY`。
+3. 无输出（`subprocess.run(..., capture_output=True)` 吞掉）。
+4. 不明显变慢（每删 ~1-3ms 子进程；批量删 1000≈1-3s；可选 v2 批量通道 `rmguard put-batch`）。
+5. 跨分区：`rmguard put` 默认拒绝→agent 会发现。**一律传 `--cross`**（同分区无副作用，跨区退拷贝+删）。
+6. 临时区（`tempfile.gettempdir()`）排除，避免回收站被临时文件灌满。
+7. rmguard 缺失：启动 fail-fast（别让 agent 跑一半才发现）。
+
+## 有意非透明（安全边界，不该隐藏）
+
+- 受保护路径（`/`、挂载点、`protected` 列表）**必须拒绝**——agent 本就不该删那里，拒绝是设计意图。
+
+## 已知缺口（诚实）
+
+| 缺口 | 原因 | 堵法 |
+|---|---|---|
+| `open(f,'w')`/`f.truncate(0)` 清空 | patch `builtins.open` 波及一切文件打开，风险高 | 默认不 patch；只 patch `os.truncate`；`open('w')` 另议 |
+| C 扩展（numpy/pandas/sqlite3 走 libc） | 不经过 Python `os` 模块 | Python 层拦不到 → 靠 LD_PRELOAD/隔离 |
+| shell 子进程（`subprocess.run(["rm","-rf"])`） | 另一进程 | 归 rmguard 劫持 `rm`；`find -delete`/`git clean` 靠隔离 |
+| `python -S` / 隔离 venv | 关 site / 不含系统 site-packages | 靠 LD_PRELOAD/隔离 |
+
+## 集成进 rmguard（做在一起）
+
+- `py/sitecustomize.py` + **`go:embed`** 嵌进二进制（单文件分发）。
+- 新子命令：`rmguard py-intercept install|status|uninstall`（装/卸到系统 site-packages）。
+- 测试：无感验证（agent 脚本删一堆，断言 agent 侧 `exists`/异常/返回值与没拦一致，`rmguard list` 能看到进桶）。
+
+## 决策待定
+
+- [ ] 部署档位：只上 ① 还是 ①+②（LD_PRELOAD）？（Windows 已用 ① 落地；Unix 仍待定）
+- [ ] 删除策略：用 rmguard **既有** `policy`（默认 `move`=移桶）。是否要新增 `refuse`（拒绝）——
+      属**新概念**，须先问用户。
+
+---
+
+## Windows 支持（已实现并验证 ✅）
+
+> 用户要求：Windows 上拦截 agent 删除，且**目标可选择**（powershell / python / gitbash / 其他）。
+> 用户定调：Windows agent 没有统一 bash——Codex/Gemini 原生默认 PowerShell；Claude Code 有 Git Bash
+> 时用 Git Bash。**处理 gitbash + powershell 即可**，python 按需。
+
+### 目标模型（`--target`）
+
+```
+rmguard install   [--target gitbash,powershell,python]   # 可多选/逗号
+rmguard uninstall [--target ...]
+config targets=gitbash,powershell,python                 # 配置文件持久化
+```
+
+- 目标合法：`rm`（Unix）/ `gitbash` / `powershell` / `python`。
+- 默认（`--target` 空 + config 空）：Unix=`rm`，Windows=`gitbash,powershell,python`。
+- 解析优先级：`--target` 显式 → `config targets` → 平台默认。
+- 空目标非法：报错列出可用目标。
+
+### 三个 hook（全部可逆，uninstall 逐字节还原）
+
+| 目标 | 机制 | 位置 |
+|---|---|---|
+| gitbash | `rm` 包装（PATH 首位）| `~/.local/bin/rm`（薄壳 `exec rmguard.exe rm "$@"`）|
+| powershell | 覆写 `Remove-Item`（rm/del 别名同函数）| `$PROFILE` 追加 hook 块 |
+| python | `sitecustomize.py` 补丁 | `Lib\site-packages\sitecustomize.py` |
+
+- 三个 hook 都 funnel 到 `rmguard rm <paths>`（策略引擎：move=移桶 / passthrough=透传 / centralized）。
+- `rmguard.exe` 复制到 `~/.local/bin/rmguard.exe`；无任何 hook 时 uninstall 自动清理。
+- **不劫持**用户自装 busybox（`C:\Users\a1\tools\w64devkit`）——那是用户自己的工具，不是 agent 的。
+
+### 关键实现点
+
+- `syscall.Exec` 在 Windows 是 **stub**（返回 EWINDOWS）→ `exec_real_windows.go` 用 `os/exec` 启动真 rm。
+- Windows 无 rm 可劫持：`rmguard rm` 透传找 Git Bash rm（`C:\Program Files\Git\usr\bin\rm.exe`）。
+- 挂载点降级（mount_other.go）：Windows 单卷假设，`findMount` 匹配盘符路径（`C:\...`），
+  回收站 `~/.rmguard-trash`，跨卷由 rename EXDEV 兜底（不静默丢数据）。
+- PowerShell hook 必须显式声明 `-Force/-Recurse/-Confirm/-WhatIf`（`[CmdletBinding()]` 只自动带公共参数），
+  否则用户 `Remove-Item x -Force` 报"找不到参数 Force"。
+- `-NoProfile` 会话（Gemini 等）不加载 $PROFILE → 缺口，需 rmguard 包装 powershell.exe 兜底（未做）。
+
+### 验证结果（win11 实测，2026-12-18）
+
+| 目标 | 验证 | 结果 |
+|---|---|---|
+| gitbash | Git Bash `rm` 删文件 | ✅ 进回收站 `~/.rmguard-trash`，restore 还原成功 |
+| powershell | `Remove-Item -Force` / `rm -Force` | ✅ 都进回收站（函数覆写命中） |
+| python | `os.remove` / `shutil.rmtree` / `Path.unlink` | ✅ 都进回收站 |
+
+- `rmguard status`：三目标显示"已劫持 ✓"。
+- `rmguard uninstall`：hook 全移除，`which rm` 回 `/usr/bin/rm`，`Get-Command Remove-Item` 回 `Cmdlet`。
+- 全测试通过（单测/集成），Linux+Windows 交叉编译通过。
+
+### 剩余缺口
+
+- [ ] `-NoProfile` 的 PowerShell 调用（Gemini 默认 `-NoProfile`）不走 $PROFILE → 需包装 powershell.exe。
+- [ ] Unix LD_PRELOAD 兜底（连 `python -S`/shell 子进程都拦）——仍待用户定。
+- [ ] 删除策略是否新增 `refuse`（拒绝删除）——**新概念**，须先问用户。
