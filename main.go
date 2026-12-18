@@ -29,7 +29,7 @@ func run(args []string) int {
 	case "put":
 		return cmdPut(rest)
 	case "rm":
-		cmdRm(rest) // 包装入口(策略引擎)
+		return cmdRm(rest) // 包装入口(策略引擎)
 	case "install":
 		rest, yes := stripYes(rest)
 		targets, rest := stripTargets(rest) // stripTargets 返回 (targets, rest)
@@ -130,7 +130,9 @@ func cmdPut(args []string) int {
 }
 
 // putArgs 解析 rm 风格参数并执行 put（cfg 由调用方决定，可被覆盖）。
-func putArgs(args []string, cfg Config) int {
+// parseRmArgs 解析 rm/put 参数：提取路径 + 处理 --cross/--mode/--trash-dir/--policy（更新 cfg）。
+// putArgs 与 cmdRm(refuse) 共用同一路径解析，避免策略分支各自实现。
+func parseRmArgs(args []string, cfg Config) ([]string, Config) {
 	endOpts := false
 	var paths []string
 	for i := 0; i < len(args); i++ {
@@ -163,6 +165,11 @@ func putArgs(args []string, cfg Config) int {
 			paths = append(paths, a)
 		}
 	}
+	return paths, cfg
+}
+
+func putArgs(args []string, cfg Config) int {
+	paths, cfg := parseRmArgs(args, cfg)
 	if len(paths) == 0 {
 		fatal("用法: rmguard put <path...> [--cross] [--mode per-partition|unified] [--trash-dir <dir>]")
 	}
@@ -189,18 +196,30 @@ func putArgs(args []string, cfg Config) int {
 //   - move(默认): 移到回收站（按 mode）
 //   - passthrough: 真删透传（走原 rm，不回收）
 //   - centralized: 中心化跨区移动（统一桶 + 允许跨分区拷贝）
-func cmdRm(args []string) {
+func cmdRm(args []string) int {
 	cfg, _ := loadConfig()
 	switch cfg.Policy {
 	case "passthrough":
 		// 真删透传：直接 exec 原 rm，保留全部参数与退出码
 		execRealRm(args)
+		return 0 // exec 成功不返回；失败 fatal
 	case "centralized":
 		cfg.Mode = "unified"
 		cfg.Cross = true
-		putArgs(args, cfg)
+		return putArgs(args, cfg)
+	case "refuse":
+		// 拒绝删除：文件不动，报错，非零退出（hook 据此抛错/拒绝）。
+		paths, _ := parseRmArgs(args, cfg)
+		if len(paths) == 0 {
+			fmt.Fprintln(os.Stderr, "rmguard: 没有要删除的路径")
+			return 1
+		}
+		for _, p := range paths {
+			fmt.Fprintf(os.Stderr, "✗ rmguard: 拒绝删除 %s (policy=refuse, 文件不动)\n", p)
+		}
+		return 1
 	default: // move
-		putArgs(args, cfg)
+		return putArgs(args, cfg)
 	}
 }
 

@@ -16,7 +16,7 @@ type Config struct {
 	Mode          string // per-partition(默认) | unified
 	TrashDir      string // unified 模式下的唯一回收站；空则用 ~/.rmguard-trash
 	Cross         bool   // 是否允许跨分区（默认拒绝）
-	Policy        string // move(默认) | passthrough(真删透传) | centralized(中心化跨区)
+	Policy        string // move(默认) | passthrough(真删透传) | centralized(中心化跨区) | refuse(拒绝删除,文件不动)
 	Protected     string // 受保护路径(逗号分隔), 禁止删除; 空=默认列表
 	AutoPurgeAge  int    // 自动清理: 条目超过 N 天自动真删; 0=关闭(默认, 手动)
 	AutoPurgeSize int64  // 自动清理: 回收站总大小超过该字节数, 从最旧开始清; 0=关闭
@@ -99,7 +99,7 @@ func loadConfig() (Config, error) {
 	if cfg.Mode != "per-partition" && cfg.Mode != "unified" {
 		cfg.Mode = "per-partition"
 	}
-	if cfg.Policy != "move" && cfg.Policy != "passthrough" && cfg.Policy != "centralized" {
+	if cfg.Policy != "move" && cfg.Policy != "passthrough" && cfg.Policy != "centralized" && cfg.Policy != "refuse" {
 		cfg.Policy = "move"
 	}
 	if cfg.Protected == "" {
@@ -146,7 +146,7 @@ func parseSize(s string) int64 {
 // cmdConfig 显示/设置配置。
 func cmdConfig(args []string) {
 	cfg, _ := loadConfig()
-	// rmguard config [mode=unified] [trash-dir=xxx] [cross=true] [policy=move] [protected=/a,/b] [auto-purge-age=30] [auto-purge-size=10G]
+	// rmguard config [mode=unified] [trash-dir=xxx] [cross=true] [policy=move|passthrough|centralized|refuse] [protected=/a,/b] [auto-purge-age=30] [auto-purge-size=10G]
 	if len(args) == 0 {
 		p, _ := configPath()
 		fmt.Printf("配置文件: %s\n", p)
@@ -177,8 +177,8 @@ func cmdConfig(args []string) {
 		case "cross":
 			cfg.Cross = kv[1] == "true" || kv[1] == "1"
 		case "policy":
-			if kv[1] != "move" && kv[1] != "passthrough" && kv[1] != "centralized" {
-				fmt.Fprintf(os.Stderr, "policy 必须 move|passthrough|centralized\n")
+			if kv[1] != "move" && kv[1] != "passthrough" && kv[1] != "centralized" && kv[1] != "refuse" {
+				fmt.Fprintf(os.Stderr, "policy 必须 move|passthrough|centralized|refuse\n")
 				continue
 			}
 			cfg.Policy = kv[1]

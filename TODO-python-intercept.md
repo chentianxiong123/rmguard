@@ -68,8 +68,11 @@ os.truncate(0)  # 清空
 ## 决策待定
 
 - [ ] 部署档位：只上 ① 还是 ①+②（LD_PRELOAD）？（Windows 已用 ① 落地；Unix 仍待定）
-- [ ] 删除策略：用 rmguard **既有** `policy`（默认 `move`=移桶）。是否要新增 `refuse`（拒绝）——
-      属**新概念**，须先问用户。
+
+## 已落地（用户批准）
+
+- [x] **`refuse`（拒绝删除）**：新 `policy` 值——删除请求**直接拒绝**（文件不动、报错、非零退出），
+      hook 据此抛错/拒绝（PowerShell `throw`、Python `PermissionError`、Git Bash 传播退出码）。
 
 ---
 
@@ -130,4 +133,3 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 
 - [ ] `-NoProfile` 的 PowerShell 调用（Gemini 默认 `-NoProfile`）不走 $PROFILE → 需包装 powershell.exe。
 - [ ] Unix LD_PRELOAD 兜底（连 `python -S`/shell 子进程都拦）——仍待用户定。
-- [ ] 删除策略是否新增 `refuse`（拒绝删除）——**新概念**，须先问用户。

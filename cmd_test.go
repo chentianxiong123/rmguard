@@ -159,3 +159,64 @@ func TestIsRmFlag(t *testing.T) {
 		}
 	}
 }
+
+// TestCmdRmRefuse 覆盖 refuse 策略：删除请求被拒，文件纹丝不动，返回非零。
+func TestCmdRmRefuse(t *testing.T) {
+	home := setupEnv(t)
+	f := filepath.Join(home, "refuse.txt")
+	if err := os.WriteFile(f, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadConfig()
+	cfg.Policy = "refuse"
+	if err := saveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	code := cmdRm([]string{f})
+	if code != 1 {
+		t.Fatalf("refuse 应返回 1, got %d", code)
+	}
+	if _, err := os.Stat(f); err != nil {
+		t.Fatalf("refuse 后文件应不动, err=%v", err)
+	}
+	// 回收站不应有新记录
+	if n, _ := loadAllEntries(); len(n) != 0 {
+		t.Fatalf("refuse 后回收站记录应 0, got %d", len(n))
+	}
+}
+
+// TestParseRmArgs 覆盖参数解析：路径提取 + 选项更新 cfg（putArgs/refuse 共用）。
+func TestParseRmArgs(t *testing.T) {
+	cfg := defaultConfig()
+	paths, cfg2 := parseRmArgs([]string{"--cross", "--policy", "refuse", "-rf", "/a", "/b"}, cfg)
+	if len(paths) != 2 || paths[0] != "/a" || paths[1] != "/b" {
+		t.Fatalf("paths = %v", paths)
+	}
+	if !cfg2.Cross || cfg2.Policy != "refuse" {
+		t.Fatalf("cfg2 = %+v", cfg2)
+	}
+}
+
+// TestConfigPolicyRefuse 覆盖 config policy=refuse 合法（loadConfig 不回落 move）。
+func TestConfigPolicyRefuse(t *testing.T) {
+	setupEnv(t)
+	cfg, _ := loadConfig()
+	cfg.Policy = "refuse"
+	if err := saveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := loadConfig()
+	if got.Policy != "refuse" {
+		t.Fatalf("policy=refuse 应保留, got %q", got.Policy)
+	}
+}
+
+// TestCmdConfigRefuse 覆盖 cmdConfig 设置 policy=refuse（不回落 move）。
+func TestCmdConfigRefuse(t *testing.T) {
+	setupEnv(t)
+	cmdConfig([]string{"policy=refuse"})
+	got, _ := loadConfig()
+	if got.Policy != "refuse" {
+		t.Fatalf("cmdConfig policy=refuse 应生效, got %q", got.Policy)
+	}
+}
