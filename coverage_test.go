@@ -634,8 +634,9 @@ func TestAllTrashDirsError(t *testing.T) {
 	oldFn := readMountsFn
 	readMountsFn = func() ([]mountInfo, error) { return nil, os.ErrInvalid }
 	defer func() { readMountsFn = oldFn }()
-	if _, err := allTrashDirs(); err == nil {
-		t.Fatal("readMounts 错误应传播")
+	// mountinfo 读失败（Termux/Android 受限等）→ 单卷降级，不报错
+	if _, err := allTrashDirs(); err != nil {
+		t.Fatal("readMounts 失败应降级单卷，不报错")
 	}
 }
 
@@ -1062,8 +1063,9 @@ func TestPutReadMountsError(t *testing.T) {
 	cfg, _ := loadConfig()
 	f := filepath.Join(home, "x")
 	os.WriteFile(f, []byte("x"), 0o644)
-	if err := put(f, cfg); err == nil {
-		t.Fatal("readMounts 错误应传播")
+	// mountinfo 读失败 → 单卷降级，仍能进桶（~/.rmguard-trash），不报错
+	if err := put(f, cfg); err != nil {
+		t.Fatal("readMounts 失败应降级单卷进桶，不报错:", err)
 	}
 }
 

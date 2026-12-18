@@ -51,7 +51,7 @@ func put(path string, cfg Config) error {
 	}
 	mounts, err := readMountsFn()
 	if err != nil {
-		return err
+		mounts = fallbackMounts() // 同 mgr：mountinfo 受限（Termux/Android）→ 单卷降级
 	}
 	if _, err := os.Lstat(path); err != nil {
 		return err
@@ -73,7 +73,20 @@ func put(path string, cfg Config) error {
 		}
 	}
 	if err := os.MkdirAll(trashDir, 0o700); err != nil {
-		return fmt.Errorf("创建回收目录失败 %s: %w", trashDir, err)
+		// 仅 per-partition 自动桶降级（挂载点不可写：Termux/Android /data、只读挂载点等）
+		// → 用户 home 桶；unified 显式 TrashDir 失败不掩盖（报错）。
+		if mode != "per-partition" {
+			return fmt.Errorf("创建回收目录失败 %s: %w", trashDir, err)
+		}
+		home, _ := os.UserHomeDir()
+		alt := filepath.Join(home, ".rmguard-trash")
+		if alt == trashDir {
+			return fmt.Errorf("创建回收目录失败 %s: %w", trashDir, err)
+		}
+		if err2 := os.MkdirAll(alt, 0o700); err2 != nil {
+			return fmt.Errorf("创建回收目录失败 %s: %w", trashDir, err)
+		}
+		trashDir = alt
 	}
 	// 目标名（重名加时间戳，不覆盖）
 	base := filepath.Base(path)

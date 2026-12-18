@@ -71,8 +71,15 @@ func findRmPath() (string, error) {
 
 // realRmArgv 构造真实 rm 的 argv（busybox 按调用名找 applet，需带 applet 名）。
 func realRmArgv(real string, args []string) []string {
-	if link, err := os.Readlink(real); err == nil && strings.Contains(link, "busybox") {
-		return append([]string{"/bin/busybox", "rm"}, args...)
+	if link, err := os.Readlink(real); err == nil {
+		switch {
+		case strings.Contains(link, "busybox"):
+			return append([]string{"/bin/busybox", "rm"}, args...)
+		case strings.Contains(link, "coreutils"):
+			// Termux coreutils 多调用：改名 rm.real 后 argv[0]=rm.real 认不了 applet，
+			// 显式用 $PREFIX/bin/coreutils rm（argv[0]=rm）转发。
+			return append([]string{filepath.Join(filepath.Dir(real), "coreutils"), "rm"}, args...)
+		}
 	}
 	return append([]string{real}, args...)
 }

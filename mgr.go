@@ -23,7 +23,7 @@ type entry struct {
 func allTrashDirs() ([]string, error) {
 	mounts, err := readMountsFn()
 	if err != nil {
-		return nil, err
+		mounts = fallbackMounts() // mountinfo 读失败（Termux/Android 受限等）→ 单卷降级，EXDEV 兜底
 	}
 	seen := map[string]bool{}
 	var dirs []string
