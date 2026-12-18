@@ -125,7 +125,8 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 
 | 目标 | 验证 | 结果 |
 |---|---|---|
-| gitbash | Git Bash `rm` 删文件 | ✅ 进回收站 `~/.rmguard-trash`，restore 还原成功 |
+| gitbash | cmd 的 `rm`（PATH 命中包装）| ✅ 进回收站 `~/.rmguard-trash`，restore 还原成功 |
+| gitbash | **Git Bash 自带 `rm`（usr\bin\rm.exe）** | ⚠️ 绕过包装（2026-12-19 确认，真删）→ 一步到位 hook 已修复 |
 | powershell | `Remove-Item -Force` / `rm -Force` | ✅ 都进回收站（函数覆写命中） |
 | python | `os.remove` / `shutil.rmtree` / `Path.unlink` | ✅ 都进回收站 |
 
@@ -150,5 +151,13 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 ### 剩余缺口 / 已知限制
 
 - [x] `-NoProfile` 的 PowerShell 调用：一步到位 hook（替换 pwsh.exe 本体）已拦（实测 ✅）。
-- [ ] Unix LD_PRELOAD 兜底（连 `python -S`/shell 子进程都拦）——仍待用户定。
-- [ ] uninstall 对「未装目标」报错（gitbash/python 非 rmguard 包装时提示"不是 rmguard 包装"）——幂等性可改进。
+- [x] uninstall 对「未装目标」报错（幂等性）：已修（`e12a469`，未装目标跳过不 fatal）。
+- [ ] Unix LD_PRELOAD 兜底（连 `python -S`/shell 子进程都拦）——仍待用户定
+  （我**不建议**：依赖 `LD_PRELOAD`，跨发行版兼容性差、维护成本高、agent 环境不确定）。
+
+### 维护注意
+
+- **Git for Windows / PS7 更新会覆盖 hook**（`usr\bin\rm.exe` / `pwsh.exe` 被还原成原体，`.real` 残留）。
+  → `rmguard status` 会检测；被覆盖后重跑 `rmguard install --target ...` 重装即可。
+- hook 需要管理员（Program Files 写权限）：非管理员环境 install 报「改名失败（需管理员）」。
+- 卸载前先 `rmguard uninstall`（逐字节还原 `.real`），再动系统；直接重装系统会丢 `.real` 备份。
