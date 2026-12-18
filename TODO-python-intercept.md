@@ -99,7 +99,7 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 
 | 目标 | 机制 | 位置 |
 |---|---|---|
-| gitbash | `rm` 包装（PATH 首位）| `~/.local/bin/rm`（薄壳 `exec rmguard.exe rm "$@"`）|
+| gitbash | `rm` 包装（PATH 首位）+ **一步到位 hook**（替换 `usr\bin\rm.exe` 本体）| `~/.local/bin/rm` + `C:\Program Files\Git\usr\bin\rm.exe` |
 | powershell | 覆写 `Remove-Item`（$PROFILE）+ **一步到位 hook**（替换 pwsh.exe 本体，拦 `-NoProfile`）| `$PROFILE` + `Program Files\PowerShell\7\pwsh.exe` |
 | python | `sitecustomize.py` 补丁 | `Lib\site-packages\sitecustomize.py` |
 
@@ -132,6 +132,20 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 - `rmguard status`：三目标显示"已劫持 ✓"。
 - `rmguard uninstall`：hook 全移除，`which rm` 回 `/usr/bin/rm`，`Get-Command Remove-Item` 回 `Cmdlet`。
 - 全测试通过（单测/集成），Linux+Windows 交叉编译通过。
+
+### Git Bash 漏洞与一步到位 hook（实测确认，2026-12-19）
+
+- **`omp`（`@oh-my-pi/pi-coding-agent` v18.8.6，npm 全局）在 win11 用 Git Bash 执行命令**
+  （`pi-utils/procmgr.ts` `resolveWindowsShell()`：首个候选 `C:\Program Files\Git\bin\bash.exe`；
+  `cmd.exe` 只是无 bash 兜底）。
+- **漏洞**：Git Bash 启动把自带 `/usr/bin` 前置到 PATH，`~/.local/bin/rm` 包装排后面
+  → 现有 gitbash 包装对 Git Bash 的 `rm` **无效**（`rm` 走自带 `usr\bin\rm.exe`，绕过 rmguard；
+  实测 `rm 文件` 真删，trash 空）。
+- **修复**：一步到位 hook 替换 `usr\bin\rm.exe`（改名 `.real` + 原位放 rmguard 副本），
+  rmguard.exe 被当 `rm.exe`（argv[0] 基名 rm.exe）→ `cmdRm` 策略引擎，转发真 `rm.exe(.real)`。
+  实测 Git Bash `rm`：refuse 拒绝 ✅ + move 进桶 ✅ + 卸载还原 ✅。
+- **用户定调（2026-12-19）**：以后全走这种 hook（替换本体、改名 `.real` + 原位包装），
+  要管理员就申请。Windows 的 gitbash / powershell 均已是这种模式。
 
 ### 剩余缺口 / 已知限制
 
