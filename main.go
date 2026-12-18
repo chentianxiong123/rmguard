@@ -19,6 +19,11 @@ func main() {
 	if isPwshInvocation() {
 		exit(cmdPwsh(os.Args[1:]))
 	}
+	// Git Bash rm 一步到位 hook：rmguard.exe 被当 rm.exe（usr\bin\rm.exe 原位副本）
+	// → 策略引擎（转发真 rm.exe.real）。
+	if isRmInvocation() {
+		exit(cmdRm(os.Args[1:]))
+	}
 	exit(run(os.Args[1:]))
 }
 

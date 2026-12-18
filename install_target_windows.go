@@ -86,7 +86,7 @@ func installTargetGitBash() error {
 	}
 	fmt.Printf("✓ gitbash: rm 包装 -> %s（Git Bash PATH 首位）\n", w)
 	fmt.Printf("  rm 现在走 rmguard（策略: move=移桶 | passthrough=透传 | centralized=中心化）\n")
-	return nil
+	return installGitRmHook()
 }
 
 func uninstallTargetGitBash() error {
@@ -100,17 +100,26 @@ func uninstallTargetGitBash() error {
 		return err
 	}
 	fmt.Printf("✓ gitbash: 已移除 rm 包装 %s\n", w)
+	if err := uninstallGitRmHook(); err != nil {
+		return err
+	}
 	removeRmGuardExe()
 	return nil
 }
 
 func statusGitBash() {
 	w := filepath.Join(installBinDir, "rm")
+	profileOK := false
 	if b, err := os.ReadFile(w); err == nil && strings.Contains(string(b), wrapperMarker) {
-		fmt.Printf("gitbash rm 已劫持 ✓ (%s)\n", w)
-		return
+		profileOK = true
 	}
-	fmt.Printf("gitbash rm 未劫持（%s 不存在/非包装）\n", w)
+	if profileOK {
+		fmt.Printf("gitbash rm 已劫持 ✓ (%s)", w)
+	} else {
+		fmt.Printf("gitbash rm 未劫持（%s 不存在/非包装）", w)
+	}
+	fmt.Print(" + ")
+	statusGitRmHook()
 }
 
 // ---- PowerShell ----
