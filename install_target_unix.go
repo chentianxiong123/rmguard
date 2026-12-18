@@ -74,7 +74,8 @@ func uninstallTargetRm() error {
 	// 校验当前 rm 是我们的包装
 	b, err := os.ReadFile(rmPath)
 	if err != nil || !strings.Contains(string(b), wrapperMarker) {
-		return fmt.Errorf("%s 不是 rmguard 包装，不还原（防误删原 rm）", rmPath)
+		fmt.Printf("rm 未安装/非 rmguard 包装，跳过（不误删原 rm）\n")
+		return nil
 	}
 	if _, err := os.Stat(realPath); err != nil {
 		return fmt.Errorf("%s 不存在，原 rm 备份丢失？", realPath)

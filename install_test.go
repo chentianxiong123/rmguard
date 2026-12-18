@@ -85,10 +85,10 @@ func TestInstallAlreadyInstalled(t *testing.T) {
 func TestUninstallNotWrapper(t *testing.T) {
 	_, restore := withFakeRm(t)
 	defer restore()
-	// 未安装时卸载 → fatal
+	// 未安装时卸载 → 跳过（幂等，不 fatal）
 	got := captureFatal(t, func() { cmdUninstall() })
-	if got == nil {
-		t.Fatal("uninstall 非包装应 fatal")
+	if got != nil {
+		t.Fatal("uninstall 未安装应跳过（幂等），不 fatal")
 	}
 }
 

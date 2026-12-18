@@ -93,7 +93,8 @@ func uninstallTargetGitBash() error {
 	w := filepath.Join(installBinDir, "rm")
 	b, err := os.ReadFile(w)
 	if err != nil || !strings.Contains(string(b), wrapperMarker) {
-		return fmt.Errorf("%s 不是 rmguard 包装，不还原", w)
+		fmt.Printf("gitbash rm 未安装/非 rmguard 包装，跳过\n")
+		return nil
 	}
 	if err := os.Remove(w); err != nil {
 		return err
@@ -178,11 +179,9 @@ func installTargetPowerShell() error {
 func uninstallTargetPowerShell() error {
 	p := psProfilePath()
 	b, err := os.ReadFile(p)
-	if err != nil {
-		return fmt.Errorf("%s 不存在/不可读", p)
-	}
-	if !strings.Contains(string(b), psHookStart) {
-		return fmt.Errorf("%s 无 rmguard hook，不还原", p)
+	if err != nil || !strings.Contains(string(b), psHookStart) {
+		fmt.Printf("powershell $PROFILE 未安装/无 rmguard hook，跳过\n")
+		return nil
 	}
 	content := removePSHook(string(b))
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
@@ -309,7 +308,8 @@ func uninstallTargetPython() error {
 	sc := filepath.Join(pySitePackages(), "sitecustomize.py")
 	b, err := os.ReadFile(sc)
 	if err != nil || !strings.Contains(string(b), wrapperMarker) {
-		return fmt.Errorf("%s 不是 rmguard sitecustomize，不还原", sc)
+		fmt.Printf("python sitecustomize 未安装/非 rmguard，跳过\n")
+		return nil
 	}
 	if err := os.Remove(sc); err != nil {
 		return err
