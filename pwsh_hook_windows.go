@@ -78,12 +78,11 @@ func installPwshHook() error {
 // uninstallPwshHook 还原原体，删包装与 hook 文件。
 func uninstallPwshHook() error {
 	for _, p := range pwshCandidates() {
-		backup := p + ".real"
-		if _, err := os.Stat(backup); err == nil {
-			_ = os.Remove(p) // 删原位包装（若失败继续还原）
-			if err := os.Rename(backup, p); err != nil {
-				return fmt.Errorf("还原 %s 失败: %w", p, err)
-			}
+		restored, err := stepHookUninstall(p)
+		if err != nil {
+			return err
+		}
+		if restored {
 			fmt.Printf("✓ powershell: 已还原 %s\n", p)
 		}
 	}
@@ -94,7 +93,7 @@ func uninstallPwshHook() error {
 // statusPwshHook 报告一步到位 hook 状态。
 func statusPwshHook() {
 	for _, p := range pwshCandidates() {
-		if _, err := os.Stat(p + ".real"); err == nil {
+		if stepHookInstalled(p) {
 			fmt.Printf("一步到位 hook ✓ (%s)\n", p)
 			return
 		}

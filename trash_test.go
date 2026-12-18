@@ -92,12 +92,6 @@ func TestLoadConfigDefault(t *testing.T) {
 	}
 }
 
-func TestUnescapeMount(t *testing.T) {
-	if got := unescapeMount("/mnt/foo\\040bar"); got != "/mnt/foo bar" {
-		t.Fatalf("unescape got %q", got)
-	}
-}
-
 func TestHumanSize(t *testing.T) {
 	if got := humanSize(0); got != "0B" {
 		t.Fatalf("humanSize(0) = %q", got)

@@ -10,6 +10,12 @@ import (
 	"os/exec"
 )
 
+// syscallExec 是 Unix 专属（exec_real_unix.go）；Windows 的 execRealRm 用 os/exec。
+// 这里给 stub 让 coverage_test.go（注入 syscallExec）在 Windows 也能编译。
+var syscallExec = func(argv0 string, argv []string, env []string) error {
+	return os.ErrInvalid
+}
+
 // execRealRm 透传给原 rm 真删（Windows: 启动原 rm.exe，继承 stdio，传播退出码）。
 func execRealRm(args []string) {
 	real, err := findRmPath()

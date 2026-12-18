@@ -50,12 +50,11 @@ func installGitRmHook() error {
 // uninstallGitRmHook 还原原体，删原位包装。
 func uninstallGitRmHook() error {
 	for _, p := range rmPaths {
-		backup := p + ".real"
-		if _, err := os.Stat(backup); err == nil {
-			_ = os.Remove(p) // 删原位包装（若失败继续还原）
-			if err := os.Rename(backup, p); err != nil {
-				return fmt.Errorf("还原 %s 失败: %w", p, err)
-			}
+		restored, err := stepHookUninstall(p)
+		if err != nil {
+			return err
+		}
+		if restored {
 			fmt.Printf("✓ gitbash: 已还原 Git Bash rm %s\n", p)
 		}
 	}
@@ -65,12 +64,9 @@ func uninstallGitRmHook() error {
 // statusGitRmHook 报告一步到位 hook 状态（含被 Git 更新覆盖检测）。
 func statusGitRmHook() {
 	for _, p := range rmPaths {
-		if _, err := os.Stat(p + ".real"); err == nil {
-			// 原位应是 rmguard 副本（被 Git 更新覆盖则为原 coreutils rm，提示重装）
-			if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
-				fmt.Printf("Git Bash rm 一步到位 hook ✓ (%s)\n", p)
-				return
-			}
+		if stepHookInstalled(p) {
+			fmt.Printf("Git Bash rm 一步到位 hook ✓ (%s)\n", p)
+			return
 		}
 	}
 	fmt.Println("Git Bash rm 一步到位 hook 未装（usr\\bin\\rm.exe 原体未替换）")
