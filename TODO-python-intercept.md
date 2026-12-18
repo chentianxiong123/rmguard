@@ -148,6 +148,22 @@ config targets=gitbash,powershell,python                 # 配置文件持久化
 - **用户定调（2026-12-19）**：以后全走这种 hook（替换本体、改名 `.real` + 原位包装），
   要管理员就申请。Windows 的 gitbash / powershell 均已是这种模式。
 
+### Termux/Android 支持（实测确认，2026-12-19）
+
+- **Termux（Android aarch64）**：`rm` 是符号链接 `$PREFIX/bin/rm -> coreutils`（coreutils 多调用），
+  无 `/usr/bin/rm`；`PREFIX=/data/data/com.termux/files/usr`。
+- 支持要点：
+  - `rmPaths` 加 `$PREFIX/bin/rm`；`installBinDir` 用 `$PREFIX/bin`（用户可写）。
+  - `readMounts` 失败（Android `/proc/self/mountinfo` 受限）→ 单卷降级（`fallbackMounts`，EXDEV 兜底）。
+  - per-partition 桶建在挂载点根（`/data`）不可写 → 降级用户 home 桶（`~/.rmguard-trash`）。
+  - `realRmArgv` 处理 coreutils 多调用（`rm.real` argv[0] 认不了 applet → 显式 `coreutils rm`）。
+- 实测（`huawei-phone3`）：install → `rm` 进桶 ✅ → uninstall 还原 `rm->coreutils` ✅ → 手机清理干净。
+
+### 待实测
+
+- **macOS**：rmguard 的 `!linux` 路径基本可用（`/bin/rm`、`mount_other` 单卷降级、`syscall.Exec`），
+  尚未实测（macOS 回收站/挂载/EXDEV）。
+
 ### 剩余缺口 / 已知限制
 
 - [x] `-NoProfile` 的 PowerShell 调用：一步到位 hook（替换 pwsh.exe 本体）已拦（实测 ✅）。
