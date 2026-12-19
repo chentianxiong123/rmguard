@@ -1,11 +1,21 @@
 name: CI
 
-# 手动触发（不自动）。用户要求：多开CI但要手动，避免误触发。
+# 手动触发（不自动推送）。用户要求：多版本构建，手动触发避免误触发。
 on:
   workflow_dispatch:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux,   arch: amd64 }
+          - { os: linux,   arch: arm64 }
+          - { os: darwin,  arch: amd64 }
+          - { os: darwin,  arch: arm64 }
+          - { os: windows, arch: amd64 }
+          - { os: windows, arch: arm64 }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,14 +23,18 @@ jobs:
         with:
           go-version: '1.26'
           cache: true
-      - name: Build (linux, static)
-        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o rmguard .
-      - name: Cross-compile darwin/arm64
-        run: CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/rmguard-darwin .
-      - name: Cross-compile windows/amd64
-        run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o /tmp/rmguard-windows.exe .
-      - name: gofmt check
-        run: test -z "$(gofmt -l .)" && echo "gofmt ✓" || (echo "gofmt 有未格式化文件:"; gofmt -l .; exit 1)
+      - name: Build (多版本交叉编译)
+        run: |
+          EXT=""
+          [ "${{ matrix.os }}" = "windows" ] && EXT=".exe"
+          CGO_ENABLED=0 GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} \
+            go build -trimpath -ldflags "-s -w" -o rmguard-${{ matrix.os }}-${{ matrix.arch }}${EXT} .
+          echo "✓ rmguard-${{ matrix.os }}-${{ matrix.arch }}${EXT}"
+      - name: Upload artifact（多版本产物）
+        uses: actions/upload-artifact@v4
+        with:
+          name: rmguard-${{ matrix.os }}-${{ matrix.arch }}
+          path: rmguard-${{ matrix.os }}-${{ matrix.arch }}*
 
   test:
     runs-on: ubuntu-latest

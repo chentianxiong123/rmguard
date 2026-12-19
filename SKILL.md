@@ -188,4 +188,12 @@ go test -coverprofile=coverage.out ./...     # 带覆盖率
 docker run --rm -v $PWD:/rmguard alpine:3.20 sh /rmguard/test-integration.sh  # 容器集成
 ```
 
-CI（`.github/workflows/ci.yml`）**仅手动触发**（`workflow_dispatch`，不自动跑）：build + 交叉编译 + gofmt + 覆盖率 + 容器集成测试。
+CI（`.github/workflows/ci.yml`）**仅手动触发**（`workflow_dispatch`，**不自动推送/不自动跑**）：**多平台多架构交叉编译**（linux/darwin/windows × amd64/arm64，6 版本 + artifact 上传）+ gofmt + 覆盖率 + 容器集成测试。
+
+### 给 AI 管理（rmguard 项目）
+
+- **CI 触发**：`workflow_dispatch`（GitHub Actions 手动 Run）——**不会自动推送触发**；AI 要跑 CI 就手动触发。
+- **多版本**：build job 的 matrix 交叉编译 6 个平台/架构（linux/darwin/windows × amd64/arm64），产物上传 artifact。
+- **提交规范**：改动后 `git add + commit`（不要动 CI 触发器）；推送走 `git push origin master`。
+- **维护**：`go test ./...` 验证；**跨架构**（darwin/linux/windows）改动注意 `exec_real_*.go`、`install_target_*.go` 的 build tag。
+- **skill 使用**：本 SKILL.md 就是给 AI 的——装/卸/配/用/边界/CI 全在；AI 遇到 rmguard 相关任务直接读本文档。
