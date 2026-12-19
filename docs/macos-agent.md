@@ -69,6 +69,17 @@ macOS python3（系统 `/usr/bin/python3`，Xcode 3.9）加载**系统 site-pack
 **无感**：路径消失、不报错、可还原（`rmguard restore`）。**缺口**：C 扩展（numpy 走 libc）、`python -S`/隔离 venv、
 shell 子进程（`subprocess.run(["rm"])` 归 rmguard 劫持 `rm`）。
 
+### 4.5.1 Linux ①（debian3 ARM，已装并还原 ✅）
+
+Linux 同样用 ① sitecustomize 补全 python 删除。`huawei-debian3`（**ARM：Cortex-A53**）实测，两个踩坑：
+
+1. **架构**：本机编译的 `GOARCH=amd64` 二进制装到 ARM 设备 → `Illegal instruction`（SIGILL，退出码 132）——
+   **必须交叉编译 `GOOS=linux GOARCH=arm64`**。
+2. **sitecustomize 加载位置**：Debian 的 python3 从 **`/usr/lib/python3.13/sitecustomize.py`** 加载（**不是** dist-packages）——
+   装到 `/usr/lib/python3.13/sitecustomize.py`（覆盖系统 apport sitecustomize，补丁 os.remove 生效）。
+
+实测（debian3）：`os.remove` / `shutil.rmtree` / `pathlib.Path.unlink` 全 `✓ -> 回收站`（rmguard arm64 + 包装 + sitecustomize）。
+
 ## 5. 局限（PATH 包装的本质边界）
 
 | 绕过方式 | 说明 |
